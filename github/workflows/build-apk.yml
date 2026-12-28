@@ -1,0 +1,55 @@
+name: Build Android APK with AdMob
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Dependencies & Capacitor
+        run: |
+          npm install
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor-community/admob
+
+      - name: Build Web App & Generate Android Project
+        run: |
+          npm run build
+          npx cap init "Sports Car Racing" "com.anand.sportscar" --web-dir dist
+          npx cap add android
+
+      - name: Inject AdMob App ID into AndroidManifest.xml
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          META_TAG='<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-4065097952336609~2530977604"/>'
+          sed -i "s|</application>|    ${META_TAG}\n    </application>|g" "$MANIFEST"
+
+      - name: Sync Capacitor & Build Debug APK
+        run: |
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK for Download
+        uses: actions/upload-artifact@v4
+        with:
+          name: SportsCarRacing-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
