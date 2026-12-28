@@ -216,11 +216,11 @@ export function createEmptyCarRig(
   const bodyPaintMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(paint.hex),
-      metalness: 0.9,
+      metalness: isOpponent ? 0.9 : 0.85,
       roughness: 0.22,
       clearcoat: 1.0,
       clearcoatRoughness: 0.1,
-      envMapIntensity: isOpponent ? 1.4 : 0.6,
+      envMapIntensity: isOpponent ? 1.4 : 0.55,
     })
   );
 
@@ -237,22 +237,36 @@ export function createEmptyCarRig(
   const headlightBeams: THREE.SpotLight[] = [];
 
   if (!isOpponent) {
-    const flameMat = trackMat(
+    const flameOuterMat = trackMat(
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.88,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    const flameGeo = trackGeo(new THREE.ConeGeometry(0.11, 1.05, 10));
+    const flameCoreMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfb923c,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const flameGeo = trackGeo(new THREE.ConeGeometry(0.13, 1.28, 10));
     flameGeo.rotateX(Math.PI / 2);
-    flameGeo.translate(0, 0, 0.52);
+    flameGeo.translate(0, 0, 0.64);
+    const coreGeo = trackGeo(new THREE.ConeGeometry(0.075, 0.78, 8));
+    coreGeo.rotateX(Math.PI / 2);
+    coreGeo.translate(0, 0, 0.39);
 
     for (const fx of [-0.26, 0.26]) {
-      const flame = new THREE.Mesh(flameGeo, flameMat);
+      const flame = new THREE.Mesh(flameGeo, flameOuterMat);
       flame.position.set(fx, 0.36, 2.5);
+      const core = new THREE.Mesh(coreGeo, flameCoreMat);
+      flame.add(core);
       flame.visible = false;
       chassis.add(flame);
       nitroFlames.push(flame);
@@ -312,15 +326,21 @@ export function createEmptyCarRig(
  */
 export function applyPaintToRig(rig: SupercarRig, paint: PaintSwatch): void {
   const color = new THREE.Color(paint.hex);
-  const envIntensity = rig.attachedKind === 'bugatti' ? 0.6 : 1.4;
+  const envIntensity = rig.attachedKind === 'bugatti' ? 0.55 : 1.4;
   rig.bodyPaintMat.color.copy(color);
-  rig.bodyPaintMat.metalness = 0.9;
+  rig.bodyPaintMat.metalness = rig.attachedKind === 'bugatti' ? 0.85 : 0.9;
   rig.bodyPaintMat.roughness = 0.22;
   rig.bodyPaintMat.clearcoat = 1.0;
   rig.bodyPaintMat.envMapIntensity = envIntensity;
 
   for (const mat of rig.paintMaterials) {
     mat.color.copy(color);
+    if ('metalness' in mat && rig.attachedKind === 'bugatti') {
+      mat.metalness = 0.85;
+    }
+    if ('roughness' in mat) {
+      mat.roughness = 0.22;
+    }
     mat.envMapIntensity = envIntensity;
     mat.needsUpdate = true;
   }
@@ -497,12 +517,12 @@ function attachBugattiModel(
 
       if (mName.includes('bugatti_eb110ss_by_alex_ka')) {
         const cloned = rawMat.clone() as THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
-        cloned.envMapIntensity = 0.6;
+        cloned.envMapIntensity = 0.55;
         if ('metalness' in cloned) {
-          cloned.metalness = Math.max(cloned.metalness ?? 0, 0.85);
+          cloned.metalness = 0.85;
         }
         if ('roughness' in cloned) {
-          cloned.roughness = Math.max(cloned.roughness ?? 0.22, 0.22);
+          cloned.roughness = 0.22;
         }
         if (cloned instanceof THREE.MeshPhysicalMaterial) {
           cloned.clearcoat = 1.0;
@@ -511,8 +531,8 @@ function attachBugattiModel(
         if (options?.applyCustomPaint) {
           cloned.color.copy(rig.bodyPaintMat.color);
         } else {
-          // Deep metallic royal blue default so there is zero white glare on the rear bumper
-          cloned.color.set('#1d4ed8');
+          // Deep metallic Bugatti Blue (#1e40af) for crisp body lines & zero white glare
+          cloned.color.set('#1e40af');
         }
         instanceMaterials.push(cloned);
         bugattiPaintMats.push(cloned);

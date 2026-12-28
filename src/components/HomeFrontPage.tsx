@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Ban,
   ChevronsRight,
@@ -20,6 +20,8 @@ interface HomeFrontPageProps {
   onOpenGarage: () => void;
   onClaimFreeReward: () => void;
   onDriveNow: () => void;
+  onOrbitShowroom?: (deltaRadians: number) => void;
+  onShowroomDragState?: (dragging: boolean) => void;
 }
 
 const VIP_ART = '/src/assets/images/home_card_vip_1798437193872.jpg';
@@ -36,9 +38,12 @@ export function HomeFrontPage({
   onOpenGarage,
   onClaimFreeReward,
   onDriveNow,
+  onOrbitShowroom,
+  onShowroomDragState,
 }: HomeFrontPageProps) {
   const [now, setNow] = useState(() => Date.now());
   const [vipSlide, setVipSlide] = useState(0);
+  const lastDragXRef = useRef<number | null>(null);
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
@@ -68,8 +73,40 @@ export function HomeFrontPage({
   ];
   const currentVip = vipSlides[vipSlide];
 
+  const handleShowroomPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    lastDragXRef.current = e.clientX;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    onShowroomDragState?.(true);
+  };
+
+  const handleShowroomPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (lastDragXRef.current === null) return;
+    const dx = e.clientX - lastDragXRef.current;
+    lastDragXRef.current = e.clientX;
+    onOrbitShowroom?.(-dx * 0.0085);
+  };
+
+  const handleShowroomPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (lastDragXRef.current === null) return;
+    lastDragXRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    onShowroomDragState?.(false);
+  };
+
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
+      {/* Interactive touch/mouse drag surface behind UI controls to rotate camera around the Bugatti */}
+      <div
+        onPointerDown={handleShowroomPointerDown}
+        onPointerMove={handleShowroomPointerMove}
+        onPointerUp={handleShowroomPointerEnd}
+        onPointerCancel={handleShowroomPointerEnd}
+        aria-label="Drag horizontally to rotate showroom camera"
+        className="pointer-events-auto fixed inset-0 -z-10 touch-none cursor-grab active:cursor-grabbing"
+      />
+
       {/* TOP BAR: Settings + HOME (Left) | Currencies + Progress (Right) */}
       <div className="flex items-start justify-between gap-4">
         {/* Left Column: Header bar + Free Reward + Go Ad-Free */}

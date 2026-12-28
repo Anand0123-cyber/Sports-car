@@ -341,6 +341,14 @@ export default function App() {
     setShowLoading(false);
   }, []);
 
+  const handleOrbitShowroom = useCallback((deltaRadians: number) => {
+    engineRef.current?.orbitShowroom(deltaRadians);
+  }, []);
+
+  const handleShowroomDragState = useCallback((dragging: boolean) => {
+    engineRef.current?.setShowroomDragging(dragging);
+  }, []);
+
   const phase = hud?.phase ?? 'menu';
 
   return (
@@ -388,6 +396,8 @@ export default function App() {
           onOpenGarage={handleOpenGarage}
           onClaimFreeReward={handleClaimFreeReward}
           onDriveNow={handlePlay}
+          onOrbitShowroom={handleOrbitShowroom}
+          onShowroomDragState={handleShowroomDragState}
         />
       )}
 

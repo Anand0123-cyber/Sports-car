@@ -64,7 +64,7 @@ export const PAINT_SWATCHES: PaintSwatch[] = [
   { id: 'corsa', label: 'Corsa Red', hex: '#d92626', metalness: 0.55, roughness: 0.24, clearcoat: 1.0 },
   { id: 'alpine', label: 'Pearl White', hex: '#eaeef2', metalness: 0.25, roughness: 0.22, clearcoat: 1.0 },
   { id: 'solar', label: 'Solar Amber', hex: '#f59e0b', metalness: 0.65, roughness: 0.22, clearcoat: 1.0 },
-  { id: 'cobalt', label: 'Cobalt Blue', hex: '#1d4ed8', metalness: 0.85, roughness: 0.22, clearcoat: 1.0 },
+  { id: 'cobalt', label: 'Bugatti Blue', hex: '#1e40af', metalness: 0.85, roughness: 0.22, clearcoat: 1.0 },
   { id: 'emerald', label: 'British Green', hex: '#0f766e', metalness: 0.68, roughness: 0.24, clearcoat: 1.0 },
   { id: 'obsidian', label: 'Obsidian', hex: '#18181b', metalness: 0.85, roughness: 0.2, clearcoat: 1.0 },
 ];

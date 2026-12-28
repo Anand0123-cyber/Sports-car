@@ -3,11 +3,15 @@ export class RacingAudio {
   private masterGain: GainNode | null = null;
   private engineOsc1: OscillatorNode | null = null;
   private engineOsc2: OscillatorNode | null = null;
+  private engineOsc3: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
   private noiseGain: GainNode | null = null;
   private noiseFilter: BiquadFilterNode | null = null;
   private nitroGain: GainNode | null = null;
+  private nitroFilter: BiquadFilterNode | null = null;
+  private prevGear = 1;
+  private prevNitroActive = false;
   private muted = false;
   private initialized = false;
 
@@ -42,11 +46,11 @@ export class RacingAudio {
       master.connect(ctx.destination);
       this.masterGain = master;
 
-      // V10 twin-oscillator engine synth
+      // Multi-oscillator supercar engine synth (growl + harmonic + detuned rasp)
       const engineFilter = ctx.createBiquadFilter();
       engineFilter.type = 'lowpass';
       engineFilter.frequency.value = 320;
-      engineFilter.Q.value = 3.2;
+      engineFilter.Q.value = 3.4;
 
       const engineGain = ctx.createGain();
       engineGain.gain.value = 0.0;
@@ -59,20 +63,31 @@ export class RacingAudio {
       osc2.type = 'triangle';
       osc2.frequency.value = 130;
 
+      const osc3 = ctx.createOscillator();
+      osc3.type = 'sawtooth';
+      osc3.frequency.value = 97;
+
+      const osc3Gain = ctx.createGain();
+      osc3Gain.gain.value = 0.34;
+
       osc1.connect(engineFilter);
       osc2.connect(engineFilter);
+      osc3.connect(osc3Gain);
+      osc3Gain.connect(engineFilter);
       engineFilter.connect(engineGain);
       engineGain.connect(master);
 
       osc1.start();
       osc2.start();
+      osc3.start();
 
       this.engineOsc1 = osc1;
       this.engineOsc2 = osc2;
+      this.engineOsc3 = osc3;
       this.engineFilter = engineFilter;
       this.engineGain = engineGain;
 
-      // Shared white noise buffer for tire screech & nitro jet
+      // Shared white noise buffer for tire screech & nitro turbo whoosh
       const bufferSize = ctx.sampleRate * 1.5;
       const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const output = noiseBuffer.getChannelData(0);
@@ -87,7 +102,7 @@ export class RacingAudio {
       const screechFilter = ctx.createBiquadFilter();
       screechFilter.type = 'bandpass';
       screechFilter.frequency.value = 1650;
-      screechFilter.Q.value = 4.5;
+      screechFilter.Q.value = 5.2;
       const screechGain = ctx.createGain();
       screechGain.gain.value = 0;
       screechSrc.connect(screechFilter);
@@ -98,14 +113,14 @@ export class RacingAudio {
       this.noiseFilter = screechFilter;
       this.noiseGain = screechGain;
 
-      // Nitro jet rush chain
+      // Nitro turbo whoosh + jet rush chain
       const nitroSrc = ctx.createBufferSource();
       nitroSrc.buffer = noiseBuffer;
       nitroSrc.loop = true;
       const nitroFilter = ctx.createBiquadFilter();
       nitroFilter.type = 'bandpass';
-      nitroFilter.frequency.value = 460;
-      nitroFilter.Q.value = 0.85;
+      nitroFilter.frequency.value = 480;
+      nitroFilter.Q.value = 1.1;
       const nitroGain = ctx.createGain();
       nitroGain.gain.value = 0;
       nitroSrc.connect(nitroFilter);
@@ -113,6 +128,7 @@ export class RacingAudio {
       nitroGain.connect(master);
       nitroSrc.start();
 
+      this.nitroFilter = nitroFilter;
       this.nitroGain = nitroGain;
       this.initialized = true;
     } catch {
@@ -120,8 +136,17 @@ export class RacingAudio {
     }
   }
 
-  public updateEngine(active: boolean, rpmRatio: number, throttle: boolean, drifting: boolean, nitroActive: boolean): void {
-    if (!this.initialized || !this.ctx || !this.engineOsc1 || !this.engineOsc2 || !this.engineFilter || !this.engineGain || !this.noiseGain || !this.nitroGain) {
+  public updateEngine(
+    active: boolean,
+    rpmRatio: number,
+    throttle: boolean,
+    drifting: boolean,
+    nitroActive: boolean,
+    gear = 1,
+    speedRatio = 0,
+    screechIntensity = 0
+  ): void {
+    if (!this.initialized || !this.ctx || !this.engineOsc1 || !this.engineOsc2 || !this.engineOsc3 || !this.engineFilter || !this.engineGain || !this.noiseGain || !this.nitroGain) {
       return;
     }
     const t = this.ctx.currentTime;
@@ -129,20 +154,41 @@ export class RacingAudio {
       this.engineGain.gain.setTargetAtTime(0, t, 0.08);
       this.noiseGain.gain.setTargetAtTime(0, t, 0.06);
       this.nitroGain.gain.setTargetAtTime(0, t, 0.06);
+      this.prevNitroActive = false;
+      this.prevGear = 1;
       return;
     }
 
-    const baseFreq = 58 + rpmRatio * 145 + (nitroActive ? 28 : 0);
-    this.engineOsc1.frequency.setTargetAtTime(baseFreq, t, 0.04);
-    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.98, t, 0.04);
-    this.engineFilter.frequency.setTargetAtTime(280 + rpmRatio * 1350 + (nitroActive ? 650 : 0), t, 0.05);
-    this.engineGain.gain.setTargetAtTime(throttle ? 0.2 : 0.11, t, 0.05);
-
-    this.noiseGain.gain.setTargetAtTime(drifting ? 0.11 : 0, t, 0.05);
-    if (this.noiseFilter) {
-      this.noiseFilter.frequency.setTargetAtTime(1450 + rpmRatio * 450, t, 0.05);
+    // Subtle crisp exhaust pop on upshift
+    if (gear > this.prevGear && throttle && !this.muted) {
+      this.engineGain.gain.setValueAtTime(0.08, t);
+      this.playTone(92 + gear * 14, 0.075, 0.12, 'sawtooth');
     }
-    this.nitroGain.gain.setTargetAtTime(nitroActive ? 0.24 : 0, t, 0.05);
+    this.prevGear = gear;
+
+    // Turbo spool whoosh burst when Nitro activates
+    if (nitroActive && !this.prevNitroActive && this.nitroFilter && !this.muted) {
+      this.nitroFilter.frequency.cancelScheduledValues(t);
+      this.nitroFilter.frequency.setValueAtTime(320, t);
+      this.nitroFilter.frequency.exponentialRampToValueAtTime(1850, t + 0.18);
+      this.nitroFilter.frequency.exponentialRampToValueAtTime(680, t + 0.65);
+    }
+    this.prevNitroActive = nitroActive;
+
+    const gearBoost = (gear - 1) * 9 + speedRatio * 34;
+    const baseFreq = 56 + rpmRatio * 138 + gearBoost + (nitroActive ? 30 : 0);
+    this.engineOsc1.frequency.setTargetAtTime(baseFreq, t, 0.04);
+    this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.99, t, 0.04);
+    this.engineOsc3.frequency.setTargetAtTime(baseFreq * 1.495, t, 0.04);
+    this.engineFilter.frequency.setTargetAtTime(290 + rpmRatio * 1280 + speedRatio * 560 + (nitroActive ? 720 : 0), t, 0.05);
+    this.engineGain.gain.setTargetAtTime(throttle ? 0.2 : 0.1, t, 0.05);
+
+    const screech = drifting ? Math.max(0.75, screechIntensity) : screechIntensity;
+    this.noiseGain.gain.setTargetAtTime(screech * 0.13, t, 0.045);
+    if (this.noiseFilter) {
+      this.noiseFilter.frequency.setTargetAtTime(1380 + rpmRatio * 480 + screech * 260, t, 0.05);
+    }
+    this.nitroGain.gain.setTargetAtTime(nitroActive ? 0.26 : 0, t, 0.05);
   }
 
   public playTone(freq: number, duration: number, volume = 0.22, type: OscillatorType = 'triangle'): void {
@@ -206,6 +252,7 @@ export class RacingAudio {
     try {
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();
+      this.engineOsc3?.stop();
       if (this.ctx) {
         void this.ctx.close();
       }

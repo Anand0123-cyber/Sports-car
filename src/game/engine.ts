@@ -59,7 +59,15 @@ interface Particle {
   life: number;
   maxLife: number;
   size: number;
-  isSpark: boolean;
+  kind: 'smoke' | 'spark' | 'nitroBlue' | 'nitroOrange';
+}
+
+interface SkidMark {
+  active: boolean;
+  pos: THREE.Vector3;
+  yaw: number;
+  life: number;
+  maxLife: number;
 }
 
 export interface EngineCallbacks {
@@ -128,10 +136,16 @@ export class ApexGameEngine {
   private rivals: RacerState[] = [];
 
   // Particle pool (InstancedMesh)
-  private particleCount = 120;
+  private particleCount = 160;
   private particles: Particle[] = [];
   private particleMesh: THREE.InstancedMesh;
   private particleColor = new THREE.Color();
+
+  // Temporary asphalt skid marks pool (InstancedMesh)
+  private skidCount = 160;
+  private skidMarks: SkidMark[] = [];
+  private skidMesh: THREE.InstancedMesh;
+  private skidCursor = 0;
 
   // State
   private mode: GameMode = 'circuit';
@@ -170,6 +184,9 @@ export class ApexGameEngine {
   private countdownTimer = 0;
   private lastCountdownBeep = 4;
   private menuOrbitAngle = 0.65;
+  private menuDragging = false;
+  private menuOrbitVel = 0;
+  private menuAutoResumeDelay = 0;
   private calloutText: string | null = null;
   private calloutTimer = 0;
   private calloutKey = 0;
@@ -316,7 +333,7 @@ export class ApexGameEngine {
         life: 0,
         maxLife: 0.6,
         size: 0.5,
-        isSpark: false,
+        kind: 'smoke',
       });
       _dummy.position.set(0, -100, 0);
       _dummy.scale.set(0, 0, 0);
@@ -324,6 +341,38 @@ export class ApexGameEngine {
       particleMesh.setMatrixAt(i, _dummy.matrix);
     }
     particleMesh.instanceMatrix.needsUpdate = true;
+
+    // Temporary dark asphalt skid marks pool
+    const skidGeo = new THREE.PlaneGeometry(0.32, 1.35);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: 0x0b0d12,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, this.skidCount);
+    skidMesh.frustumCulled = false;
+    skidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(skidMesh);
+    this.skidMesh = skidMesh;
+    for (let i = 0; i < this.skidCount; i++) {
+      this.skidMarks.push({
+        active: false,
+        pos: new THREE.Vector3(),
+        yaw: 0,
+        life: 0,
+        maxLife: 6.5,
+      });
+      _dummy.position.set(0, -100, 0);
+      _dummy.scale.set(0, 0, 0);
+      _dummy.updateMatrix();
+      skidMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    skidMesh.instanceMatrix.needsUpdate = true;
 
     // Build initial world
     this.rebuildWorld();
@@ -373,6 +422,22 @@ export class ApexGameEngine {
   public setTouchInput(patch: Partial<ControlInput>): void {
     this.audio.unlock();
     Object.assign(this.input, patch);
+  }
+
+  public setShowroomDragging(dragging: boolean): void {
+    this.menuDragging = dragging;
+    if (dragging) {
+      this.menuOrbitVel = 0;
+      this.menuAutoResumeDelay = 2.6;
+    } else {
+      this.menuAutoResumeDelay = 2.6;
+    }
+  }
+
+  public orbitShowroom(deltaRadians: number): void {
+    this.menuOrbitAngle += deltaRadians;
+    this.menuOrbitVel = THREE.MathUtils.clamp(deltaRadians * 28, -4.5, 4.5);
+    this.menuAutoResumeDelay = 2.6;
   }
 
   private handleResize(): void {
@@ -747,7 +812,13 @@ export class ApexGameEngine {
     this.calloutKey++;
   }
 
-  private spawnParticle(pos: THREE.Vector3, vel: THREE.Vector3, size: number, maxLife: number, isSpark: boolean): void {
+  private spawnParticle(
+    pos: THREE.Vector3,
+    vel: THREE.Vector3,
+    size: number,
+    maxLife: number,
+    kind: Particle['kind']
+  ): void {
     for (let i = 0; i < this.particleCount; i++) {
       const p = this.particles[i];
       if (!p.active) {
@@ -757,10 +828,20 @@ export class ApexGameEngine {
         p.size = size;
         p.life = 0;
         p.maxLife = maxLife;
-        p.isSpark = isSpark;
+        p.kind = kind;
         return;
       }
     }
+  }
+
+  private spawnSkidMark(pos: THREE.Vector3, yaw: number): void {
+    const s = this.skidMarks[this.skidCursor];
+    this.skidCursor = (this.skidCursor + 1) % this.skidCount;
+    s.active = true;
+    s.pos.copy(pos);
+    s.yaw = yaw;
+    s.life = 0;
+    s.maxLife = 6.5;
   }
 
   private applyCarTransform(
@@ -905,22 +986,32 @@ export class ApexGameEngine {
     }
 
     if (this.phase === 'menu') {
-      // Closer showroom orbit framing the bold Bugatti EB110 SS hero car
-      this.menuOrbitAngle += dt * 0.24;
+      // Interactive showroom orbit: supports touch/mouse horizontal drag with smooth inertia
+      if (!this.menuDragging) {
+        if (Math.abs(this.menuOrbitVel) > 0.005) {
+          this.menuOrbitAngle += this.menuOrbitVel * dt;
+          this.menuOrbitVel = THREE.MathUtils.damp(this.menuOrbitVel, 0, 5.2, dt);
+        } else if (this.menuAutoResumeDelay > 0) {
+          this.menuAutoResumeDelay -= dt;
+        } else {
+          this.menuOrbitAngle += dt * 0.22;
+        }
+      }
       const p = this.playerRig.root.position;
       const radius = 6.6;
       _camGoalPos.set(
         p.x + Math.sin(this.menuOrbitAngle) * radius,
-        p.y + 2.05 + Math.sin(this.menuOrbitAngle * 0.7) * 0.18,
+        p.y + 2.05 + Math.sin(this.menuOrbitAngle * 0.7) * 0.16,
         p.z + Math.cos(this.menuOrbitAngle) * radius
       );
       _camGoalLook.set(p.x, p.y + 0.85, p.z);
-      _camCurrentPos.x = THREE.MathUtils.damp(_camCurrentPos.x, _camGoalPos.x, 4, dt);
-      _camCurrentPos.y = THREE.MathUtils.damp(_camCurrentPos.y, _camGoalPos.y, 4, dt);
-      _camCurrentPos.z = THREE.MathUtils.damp(_camCurrentPos.z, _camGoalPos.z, 4, dt);
-      _camCurrentLook.x = THREE.MathUtils.damp(_camCurrentLook.x, _camGoalLook.x, 5, dt);
-      _camCurrentLook.y = THREE.MathUtils.damp(_camCurrentLook.y, _camGoalLook.y, 5, dt);
-      _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _camGoalLook.z, 5, dt);
+      const dampLambda = this.menuDragging ? 14 : 5.5;
+      _camCurrentPos.x = THREE.MathUtils.damp(_camCurrentPos.x, _camGoalPos.x, dampLambda, dt);
+      _camCurrentPos.y = THREE.MathUtils.damp(_camCurrentPos.y, _camGoalPos.y, dampLambda, dt);
+      _camCurrentPos.z = THREE.MathUtils.damp(_camCurrentPos.z, _camGoalPos.z, dampLambda, dt);
+      _camCurrentLook.x = THREE.MathUtils.damp(_camCurrentLook.x, _camGoalLook.x, 7, dt);
+      _camCurrentLook.y = THREE.MathUtils.damp(_camCurrentLook.y, _camGoalLook.y, 7, dt);
+      _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _camGoalLook.z, 7, dt);
       this.camera.position.copy(_camCurrentPos);
       this.camera.lookAt(_camCurrentLook);
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 52, 4, dt);
@@ -1032,13 +1123,13 @@ export class ApexGameEngine {
         this.audio.playImpact();
         this.hitCooldown = 0.35;
       }
-      // Wall scrape sparks
+      // Metallic orange wall scrape sparks
       const pf = this.track.getFrameAtS(this.playerS, _tmpFrame);
       _tmpVecA.copy(pf.point).addScaledVector(pf.right, this.playerLateral + Math.sign(this.playerLateral) * 0.9);
       _tmpVecA.y += 0.45;
-      for (let k = 0; k < 2; k++) {
-        _tmpVecB.set((Math.random() - 0.5) * 6, 2 + Math.random() * 4, (Math.random() - 0.5) * 6);
-        this.spawnParticle(_tmpVecA, _tmpVecB, 0.2, 0.32, true);
+      for (let k = 0; k < 5; k++) {
+        _tmpVecB.set((Math.random() - 0.5) * 8, 2 + Math.random() * 5, (Math.random() - 0.5) * 8);
+        this.spawnParticle(_tmpVecA, _tmpVecB, 0.22, 0.3, 'spark');
       }
     }
 
@@ -1112,16 +1203,42 @@ export class ApexGameEngine {
       this.playerNitroActive
     );
 
-    // Emit drift smoke puffs from rear tires
-    if (this.playerDrifting) {
-      for (const side of [-0.95, 0.95]) {
+    // Emit twin glowing blue/orange nitro jet particles behind exhaust pipes
+    if (this.playerNitroActive) {
+      for (const side of [-0.28, 0.28]) {
         _tmpVecA
           .copy(playerWorldFrame.point)
           .addScaledVector(playerWorldFrame.right, this.playerLateral + side)
-          .addScaledVector(playerWorldFrame.tangent, -1.6);
-        _tmpVecA.y += 0.25;
-        _tmpVecB.set((Math.random() - 0.5) * 1.4, 1.4 + Math.random() * 1.4, (Math.random() - 0.5) * 1.4);
-        this.spawnParticle(_tmpVecA, _tmpVecB, 0.65, 0.55, false);
+          .addScaledVector(playerWorldFrame.tangent, -2.55);
+        _tmpVecA.y += 0.38;
+        _tmpVecB.set((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.9);
+        this.spawnParticle(_tmpVecA, _tmpVecB, 0.28, 0.16, Math.random() > 0.42 ? 'nitroBlue' : 'nitroOrange');
+      }
+    }
+
+    // Emit light grey tire smoke + dark asphalt skid marks during drifting, hard braking, or sharp high-speed turns
+    const sharpSteer = Math.abs(this.playerSteer) > 0.55 && this.playerSpeedKmh > 135;
+    const hardBrake = this.input.brake && this.playerSpeedKmh > 95;
+    const screechIntensity = this.playerDrifting
+      ? 1.0
+      : hardBrake
+        ? 0.65
+        : sharpSteer
+          ? THREE.MathUtils.clamp((Math.abs(this.playerSteer) - 0.5) * 1.4, 0, 0.85)
+          : 0;
+    if (this.playerDrifting || sharpSteer || hardBrake) {
+      const roadYaw = Math.atan2(-playerWorldFrame.tangent.x, -playerWorldFrame.tangent.z) + this.playerDriftAngle;
+      for (const side of [-0.92, 0.92]) {
+        _tmpVecA
+          .copy(playerWorldFrame.point)
+          .addScaledVector(playerWorldFrame.right, this.playerLateral + side)
+          .addScaledVector(playerWorldFrame.tangent, -1.5);
+        _tmpVecA.y += 0.032;
+        this.spawnSkidMark(_tmpVecA, roadYaw);
+
+        _tmpVecA.y += 0.22;
+        _tmpVecB.set((Math.random() - 0.5) * 1.5, 1.3 + Math.random() * 1.3, (Math.random() - 0.5) * 1.5);
+        this.spawnParticle(_tmpVecA, _tmpVecB, 0.62, 0.55, 'smoke');
       }
     }
 
@@ -1187,32 +1304,31 @@ export class ApexGameEngine {
           this.audio.playImpact();
           this.hitCooldown = 0.45;
         }
-        // Impact spark burst
+        // Brief orange metallic collision spark burst
         _tmpVecA.copy(this.playerRig.root.position);
         _tmpVecA.y += 0.6;
-        for (let k = 0; k < 6; k++) {
-          _tmpVecB.set((Math.random() - 0.5) * 9, 2 + Math.random() * 6, (Math.random() - 0.5) * 9);
-          this.spawnParticle(_tmpVecA, _tmpVecB, 0.24, 0.36, true);
+        for (let k = 0; k < 10; k++) {
+          _tmpVecB.set((Math.random() - 0.5) * 11, 2.5 + Math.random() * 6.5, (Math.random() - 0.5) * 11);
+          this.spawnParticle(_tmpVecA, _tmpVecB, 0.25, 0.34, 'spark');
         }
       } else if (
-        r.isTraffic &&
-        Math.abs(dsGap) < 6.0 &&
-        latGap < 4.0 &&
+        Math.abs(dsGap) < 6.2 &&
+        latGap < 4.2 &&
         r.nearMissCooldown <= 0 &&
         this.playerSpeedKmh > 125
       ) {
-        r.nearMissCooldown = 1.8;
+        r.nearMissCooldown = 2.0;
         this.nearMisses++;
         this.combo = Math.min(8, this.combo + 1);
         this.comboTimer = 4.2;
-        this.score += 250 * this.combo;
-        this.playerNitro = Math.min(1, this.playerNitro + 0.16);
+        this.score += 50;
+        this.playerNitro = Math.min(1, this.playerNitro + 0.12);
         this.audio.playNearMiss();
-        this.triggerCallout(`Near Miss +${250 * this.combo}`);
+        this.triggerCallout('+50 NEAR MISS');
       }
     }
 
-    // Update particles
+    // Update particles (smoke, orange sparks, twin blue/orange nitro jets)
     for (let i = 0; i < this.particleCount; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
@@ -1226,16 +1342,20 @@ export class ApexGameEngine {
         continue;
       }
       p.pos.addScaledVector(p.vel, dt);
-      if (p.isSpark) p.vel.y -= 14 * dt;
+      if (p.kind === 'spark') p.vel.y -= 15 * dt;
       const frac = 1 - p.life / p.maxLife;
-      const sc = p.isSpark ? p.size * frac : p.size * (0.7 + (1 - frac) * 1.4) * frac;
+      const sc = p.kind === 'smoke' ? p.size * (0.7 + (1 - frac) * 1.4) * frac : p.size * frac;
       _dummy.position.copy(p.pos);
       _dummy.rotation.set(p.life * 6, p.life * 4, 0);
       _dummy.scale.set(sc, sc, sc);
       _dummy.updateMatrix();
       this.particleMesh.setMatrixAt(i, _dummy.matrix);
-      if (p.isSpark) {
-        this.particleColor.setHex(0xfbbf24);
+      if (p.kind === 'spark') {
+        this.particleColor.setHex(Math.random() > 0.35 ? 0xf97316 : 0xfbbf24);
+      } else if (p.kind === 'nitroBlue') {
+        this.particleColor.setHex(0x38bdf8);
+      } else if (p.kind === 'nitroOrange') {
+        this.particleColor.setHex(0xfb923c);
       } else {
         this.particleColor.setHex(0xd4d4d8);
       }
@@ -1244,13 +1364,45 @@ export class ApexGameEngine {
     this.particleMesh.instanceMatrix.needsUpdate = true;
     if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
 
+    // Update temporary dark asphalt skid marks (smooth shrink/fade over 6.5s)
+    for (let i = 0; i < this.skidCount; i++) {
+      const s = this.skidMarks[i];
+      if (!s.active) continue;
+      s.life += dt;
+      if (s.life >= s.maxLife) {
+        s.active = false;
+        _dummy.position.set(0, -100, 0);
+        _dummy.scale.set(0, 0, 0);
+        _dummy.updateMatrix();
+        this.skidMesh.setMatrixAt(i, _dummy.matrix);
+        continue;
+      }
+      const frac = 1 - s.life / s.maxLife;
+      _dummy.position.copy(s.pos);
+      _dummy.rotation.set(0, s.yaw, 0);
+      _dummy.scale.set(Math.min(1, frac * 2.2), 1, 1);
+      _dummy.updateMatrix();
+      this.skidMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.skidMesh.instanceMatrix.needsUpdate = true;
+
     // Camera choreography & shadow follow
     this.updateCamera(dt, true);
     this.updateShadowTarget();
 
-    // Update procedural audio
-    const { rpmRatio } = this.getGearAndRpm();
-    this.audio.updateEngine(true, rpmRatio, wantsGas, this.playerDrifting, this.playerNitroActive);
+    // Update multi-oscillator procedural audio
+    const { gear, rpmRatio } = this.getGearAndRpm();
+    const speedRatio = THREE.MathUtils.clamp(this.playerSpeedKmh / Math.max(carSpec.topSpeedKmh, 1), 0, 1.15);
+    this.audio.updateEngine(
+      true,
+      rpmRatio,
+      wantsGas,
+      this.playerDrifting,
+      this.playerNitroActive,
+      gear,
+      speedRatio,
+      screechIntensity
+    );
   }
 
   private updateCamera(dt: number, dynamicFov: boolean): void {
@@ -1423,6 +1575,8 @@ export class ApexGameEngine {
     if (this.playerRig) this.playerRig.dispose();
     this.particleMesh.geometry.dispose();
     (this.particleMesh.material as THREE.Material).dispose();
+    this.skidMesh.geometry.dispose();
+    (this.skidMesh.material as THREE.Material).dispose();
     this.shadowTexture.dispose();
     this.pmremGenerator.dispose();
     this.renderer.dispose();
