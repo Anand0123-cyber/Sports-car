@@ -54,7 +54,7 @@ export function SettingsModal({ save, onToggleMute, onResetProgress, onClose }: 
 
           <a
             href="/standalone/index.html"
-            download="apex-run-standalone.html"
+            download="sports-car-rasing-simulator.html"
             className="flex w-full items-center justify-center rounded-lg border border-amber-400/40 bg-amber-500/12 px-4 py-2.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/20"
           >
             Download single-file index.html

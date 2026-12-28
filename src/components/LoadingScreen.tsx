@@ -92,14 +92,14 @@ export function LoadingScreen({ ready, onComplete }: LoadingScreenProps) {
       }`}
       role="status"
       aria-live="polite"
-      aria-label="Loading Apex Run"
+      aria-label="Loading Sports Car Rasing Simulator"
     >
-      {/* Full-bleed original Apex Run key art */}
+      {/* Full-bleed original Sports Car Rasing Simulator key art */}
       <div className="absolute inset-0 overflow-hidden bg-gradient-to-br from-[#1b2238] via-[#0d121d] to-[#1a0f12]">
         {!imgError && (
           <img
             src={LOADING_ART}
-            alt="Apex Run supercars drifting with sparks and launching off a ramp at twilight"
+            alt="Sports Car Rasing Simulator supercars drifting with sparks and launching off a ramp at twilight"
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
             className="h-full w-full object-cover object-[50%_52%] animate-loading-kenburns will-change-transform"
@@ -130,7 +130,7 @@ export function LoadingScreen({ ready, onComplete }: LoadingScreenProps) {
         <line x1="0" y1="99" x2="100" y2="61" stroke="rgba(245,158,11,0.55)" strokeWidth="0.65" />
       </svg>
 
-      {/* Bespoke Apex Run Wordmark Lockup */}
+      {/* Bespoke Sports Car Rasing Simulator Wordmark Lockup */}
       <div className="pointer-events-none absolute top-4 left-5 sm:top-5 sm:left-8 z-10 flex items-center gap-3">
         <svg
           width="32"
@@ -144,8 +144,8 @@ export function LoadingScreen({ ready, onComplete }: LoadingScreenProps) {
           <path d="M13 20L23.5 4H30L19.5 20H13Z" fill="#f59e0b" />
         </svg>
         <div className="leading-none">
-          <div className="font-display italic text-xl sm:text-2xl font-bold tracking-wider text-white">
-            Apex Run
+          <div className="font-display italic text-lg sm:text-2xl font-bold tracking-wider text-white">
+            Sports Car Rasing Simulator
           </div>
           <div className="mt-0.5 text-[11px] font-medium tracking-wide text-zinc-400">
             Supercar Racing

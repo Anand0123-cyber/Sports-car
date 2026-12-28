@@ -1,4 +1,5 @@
-import { Camera, Pause, Play, Volume2, VolumeX, Zap, ArrowLeft, ArrowRight, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
+import { Camera, Pause, Play, Volume1, Volume2, VolumeX, Zap, ArrowLeft, ArrowRight, RotateCcw } from 'lucide-react';
 import { ControlInput, HudSnapshot } from '../game/types';
 
 interface HudProps {
@@ -7,6 +8,7 @@ interface HudProps {
   onPauseToggle: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
+  onChangeVolume: (volume: number) => void;
   onRestart: () => void;
   onMenu: () => void;
   onTouchInput: (patch: Partial<ControlInput>) => void;
@@ -26,10 +28,12 @@ export function Hud({
   onPauseToggle,
   onCycleCamera,
   onToggleMute,
+  onChangeVolume,
   onRestart,
   onMenu,
   onTouchInput,
 }: HudProps) {
+  const [volumeOpen, setVolumeOpen] = useState(false);
   const pathData =
     hud.minimapPoints.length > 0
       ? hud.minimapPoints.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ') + ' Z'
@@ -113,14 +117,53 @@ export function Hud({
             >
               <Camera className="h-4 w-4" />
             </button>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              title="Mute / Unmute (M)"
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-zinc-950/78 text-zinc-200 transition-colors hover:bg-zinc-800/90 hover:text-white cursor-pointer"
-            >
-              {hud.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
+            <div className="relative flex items-center">
+              {volumeOpen && (
+                <div className="mr-1.5 flex h-10 items-center gap-2 rounded-lg border border-white/10 bg-zinc-950/90 px-2.5 backdrop-blur-md">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={hud.muted ? 0 : Math.round(hud.volume * 100)}
+                    onChange={(e) => onChangeVolume(Number(e.target.value) / 100)}
+                    aria-label="Master volume"
+                    className="h-1.5 w-16 sm:w-20 cursor-pointer accent-amber-400"
+                  />
+                  <span className="w-7 text-right text-[10px] font-semibold text-zinc-300 tabular-nums">
+                    {hud.muted ? 'OFF' : `${Math.round(hud.volume * 100)}%`}
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onToggleMute}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setVolumeOpen((prev) => !prev);
+                }}
+                title="Mute / Unmute (M)"
+                aria-label="Mute or unmute audio"
+                className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-zinc-950/78 text-zinc-200 transition-colors hover:bg-zinc-800/90 hover:text-white cursor-pointer"
+              >
+                {hud.muted || hud.volume <= 0 ? (
+                  <VolumeX className="h-4 w-4 text-red-400" />
+                ) : hud.volume < 0.5 ? (
+                  <Volume1 className="h-4 w-4" />
+                ) : (
+                  <Volume2 className="h-4 w-4" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVolumeOpen((prev) => !prev)}
+                title="Volume slider"
+                aria-label="Toggle volume slider"
+                className="ml-1 hidden sm:flex h-10 w-6 items-center justify-center rounded-lg border border-white/10 bg-zinc-950/78 text-[10px] font-bold text-zinc-300 transition-colors hover:bg-zinc-800/90 hover:text-white cursor-pointer"
+              >
+                {volumeOpen ? '×' : '⋮'}
+              </button>
+            </div>
             <button
               type="button"
               onClick={onPauseToggle}

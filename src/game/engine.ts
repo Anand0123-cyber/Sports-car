@@ -34,7 +34,7 @@ import {
 } from './buildSupercar';
 import { buildTrack, BuiltTrack, TrackFrame } from './track';
 import { createContactShadowTexture } from './textures';
-import { RacingAudio } from './audio';
+import { audioManager } from '../utils/AudioManager.js';
 
 interface RacerState {
   id: string;
@@ -128,7 +128,9 @@ export class ApexGameEngine {
   private maxAniso: number;
   private shadowTexture: THREE.CanvasTexture;
   private pmremGenerator: THREE.PMREMGenerator;
-  private audio = new RacingAudio();
+  private audio = audioManager;
+  private liveGear = 1;
+  private liveRpmRatio = 0.05;
 
   private keyLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
@@ -230,6 +232,7 @@ export class ApexGameEngine {
     paintId: string;
     mode: GameMode;
     muted: boolean;
+    volume?: number;
     customization?: CarCustomization;
     upgrades?: CarUpgrades;
   }) {
@@ -241,6 +244,7 @@ export class ApexGameEngine {
     this.mode = initial.mode;
     if (initial.customization) this.customization = { ...initial.customization };
     if (initial.upgrades) this.upgrades = { ...initial.upgrades };
+    if (typeof initial.volume === 'number') this.audio.setVolume(initial.volume);
     this.audio.setMuted(initial.muted);
 
     // Software WebGL detection per Three.js skill directive
@@ -801,6 +805,9 @@ export class ApexGameEngine {
   public setGarageOpen(open: boolean): void {
     this.garageOpen = open;
     this.orbitControls.enabled = open && this.phase === 'menu';
+    if (open) {
+      this.audio.pauseLoops();
+    }
     if (open && this.playerRig) {
       const p = this.playerRig.root.position;
       this.orbitControls.target.set(p.x, p.y + 0.85, p.z);
@@ -840,6 +847,8 @@ export class ApexGameEngine {
 
   public startRace(): void {
     this.audio.unlock();
+    this.audio.resetGearbox();
+    this.audio.resumeLoops();
     this.garageOpen = false;
     this.orbitControls.enabled = false;
     this.garagePresetGoal = null;
@@ -862,17 +871,18 @@ export class ApexGameEngine {
       setRigTargetWidth(this.playerRig, this.getTargetPlayerWidth());
     }
     this.resetGridPositions();
-    this.audio.updateEngine(false, 0, false, false, false);
+    this.audio.pauseLoops();
     this.emitHud();
   }
 
   public setPaused(paused: boolean): void {
     if (paused && this.phase === 'racing') {
       this.phase = 'paused';
-      this.audio.updateEngine(false, 0, false, false, false);
+      this.audio.pauseLoops();
       this.emitHud();
     } else if (!paused && this.phase === 'paused') {
       this.phase = 'racing';
+      this.audio.resumeLoops();
       this.lastTime = performance.now();
       this.emitHud();
     }
@@ -890,10 +900,14 @@ export class ApexGameEngine {
   }
 
   public toggleMute(): boolean {
-    const next = !this.audio.isMuted();
-    this.audio.setMuted(next);
+    const next = this.audio.toggleMute();
     this.emitHud();
     return next;
+  }
+
+  public setVolume(volume: number): void {
+    this.audio.setVolume(volume);
+    this.emitHud();
   }
 
   private triggerCallout(text: string): void {
@@ -1034,7 +1048,7 @@ export class ApexGameEngine {
 
   private finishRace(): void {
     this.phase = 'finished';
-    this.audio.updateEngine(false, 0, false, false, false);
+    this.audio.pauseLoops();
     this.audio.playFinish();
     const pos = this.computeStanding();
     const credits =
@@ -1149,7 +1163,17 @@ export class ApexGameEngine {
       }
       this.updateCamera(dt, false);
       this.updateShadowTarget();
-      this.audio.updateEngine(true, this.input.throttle ? 0.55 : 0.22, this.input.throttle, false, false);
+      const cdState = this.audio.updateEngine({
+        active: true,
+        speedKmh: this.input.throttle ? 42 : 0,
+        topSpeedKmh: carSpec.topSpeedKmh,
+        throttle: this.input.throttle,
+        drifting: false,
+        nitroActive: false,
+        lateralVel: 0,
+      });
+      this.liveGear = cdState.gear;
+      this.liveRpmRatio = cdState.rpmRatio;
       return;
     }
 
@@ -1238,7 +1262,7 @@ export class ApexGameEngine {
       this.playerSpeedKmh = Math.max(60, this.playerSpeedKmh * 0.94);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
       if (this.hitCooldown <= 0) {
-        this.audio.playImpact();
+        this.audio.playImpact(false);
         this.hitCooldown = 0.35;
       }
       // Metallic orange wall scrape sparks
@@ -1419,7 +1443,7 @@ export class ApexGameEngine {
         this.shakeIntensity = 0.42;
         if (this.mode === 'highway') this.combo = 1;
         if (this.hitCooldown <= 0) {
-          this.audio.playImpact();
+          this.audio.playImpact(true);
           this.hitCooldown = 0.45;
         }
         // Brief orange metallic collision spark burst
@@ -1508,19 +1532,19 @@ export class ApexGameEngine {
     this.updateCamera(dt, true);
     this.updateShadowTarget();
 
-    // Update multi-oscillator procedural audio
-    const { gear, rpmRatio } = this.getGearAndRpm();
-    const speedRatio = THREE.MathUtils.clamp(this.playerSpeedKmh / Math.max(carSpec.topSpeedKmh, 1), 0, 1.15);
-    this.audio.updateEngine(
-      true,
-      rpmRatio,
-      wantsGas,
-      this.playerDrifting,
-      this.playerNitroActive,
-      gear,
-      speedRatio,
-      screechIntensity
-    );
+    // Update dynamic RPM / 6-speed gearbox / turbo / nitro / screech audio
+    const gearbox = this.audio.updateEngine({
+      active: true,
+      speedKmh: this.playerSpeedKmh,
+      topSpeedKmh: topSpeed,
+      throttle: wantsGas,
+      drifting: this.playerDrifting,
+      nitroActive: this.playerNitroActive,
+      lateralVel: this.playerLateralVel,
+      screechIntensity,
+    });
+    this.liveGear = gearbox.gear;
+    this.liveRpmRatio = gearbox.rpmRatio;
   }
 
   private updateCamera(dt: number, dynamicFov: boolean): void {
@@ -1582,7 +1606,8 @@ export class ApexGameEngine {
 
   private emitHud(): void {
     if (!this.track) return;
-    const { gear, rpmRatio } = this.getGearAndRpm();
+    const gear = this.phase === 'racing' || this.phase === 'countdown' ? this.liveGear : this.getGearAndRpm().gear;
+    const rpmRatio = this.phase === 'racing' || this.phase === 'countdown' ? this.liveRpmRatio : this.getGearAndRpm().rpmRatio;
     const len = this.track.length;
     const pts = this.track.minimapPoints;
 
@@ -1626,6 +1651,7 @@ export class ApexGameEngine {
       minimapDots,
       cameraMode: this.cameraMode,
       muted: this.audio.isMuted(),
+      volume: this.audio.getVolume(),
       finishSummary: this.finishSummary,
     });
   }
@@ -1687,7 +1713,7 @@ export class ApexGameEngine {
     window.removeEventListener('resize', this.resizeHandler);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
-    this.audio.dispose();
+    this.audio.pauseLoops();
     this.orbitControls.dispose();
     this.clearRivals();
     if (this.track) this.track.dispose();

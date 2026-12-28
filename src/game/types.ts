@@ -313,6 +313,7 @@ export interface HudSnapshot {
   minimapDots: MinimapDot[];
   cameraMode: CameraMode;
   muted: boolean;
+  volume: number;
   finishSummary: FinishSummary | null;
 }
 
@@ -350,6 +351,7 @@ export interface SaveData {
   selectedTrack: TrackId;
   selectedMode: GameMode;
   muted: boolean;
+  volume: number;
   bestTimesMs: Partial<Record<TrackId, number>>;
   bestHighwayScore: number;
   wins: number;

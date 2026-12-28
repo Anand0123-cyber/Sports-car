@@ -29,6 +29,7 @@ export const DEFAULT_SAVE: SaveData = {
   selectedTrack: 'amalfi',
   selectedMode: 'circuit',
   muted: false,
+  volume: 0.72,
   bestTimesMs: {},
   bestHighwayScore: 0,
   wins: 0,
@@ -102,6 +103,10 @@ export function loadSave(): SaveData {
         : 'amalfi',
       selectedMode: parsed.selectedMode === 'highway' ? 'highway' : 'circuit',
       muted: Boolean(parsed.muted),
+      volume:
+        typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+          ? Math.max(0, Math.min(1, parsed.volume))
+          : 0.72,
       bestTimesMs: parsed.bestTimesMs && typeof parsed.bestTimesMs === 'object' ? { ...parsed.bestTimesMs } : {},
       bestHighwayScore: safeInt(parsed.bestHighwayScore, 0),
       wins: safeInt(parsed.wins, 0),

@@ -10,6 +10,8 @@ import {
   Sparkles,
   Star,
   Sticker,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
 } from 'lucide-react';
@@ -45,6 +47,7 @@ interface GarageModalProps {
   onUpdateCustomization: (patch: Partial<CarCustomization>) => void;
   onPurchaseUpgrade: (stat: keyof CarUpgrades) => void;
   onCameraPreset: (preset: GarageCameraPreset) => void;
+  onToggleMute: () => void;
   onWatchAdCoins: () => void;
   onDriveNow: () => void;
 }
@@ -74,6 +77,7 @@ export function GarageModal({
   onUpdateCustomization,
   onPurchaseUpgrade,
   onCameraPreset,
+  onToggleMute,
   onWatchAdCoins,
   onDriveNow,
 }: GarageModalProps) {
@@ -120,6 +124,15 @@ export function GarageModal({
           >
             <Play className="h-3 w-3 fill-amber-300 text-amber-300" />
             Watch Ad +500
+          </button>
+          <button
+            type="button"
+            onClick={onToggleMute}
+            title="Mute / Unmute"
+            aria-label="Mute or unmute audio"
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-[#090d14]/78 backdrop-blur-xl text-zinc-200 hover:bg-white/15 hover:text-white cursor-pointer"
+          >
+            {save.muted ? <VolumeX className="h-4 w-4 text-red-400" /> : <Volume2 className="h-4 w-4" />}
           </button>
           <button
             type="button"

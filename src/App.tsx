@@ -27,6 +27,7 @@ import {
   showInterstitialAd,
   showRewardedAd,
 } from './game/monetization';
+import { audioManager } from './utils/AudioManager.js';
 
 initMonetizationBridge();
 
@@ -62,6 +63,24 @@ export default function App() {
     const handler = (e: MediaQueryListEvent) => setIsTouch(e.matches);
     mq.addEventListener('change', handler);
     return () => mq.removeEventListener('change', handler);
+  }, []);
+
+  // Unlock Web Audio API cleanly on the user's first click/touch/key gesture (mobile autoplay compliant)
+  useEffect(() => {
+    const unlockOnce = () => {
+      audioManager.unlock();
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('touchstart', unlockOnce, { passive: true });
+    window.addEventListener('keydown', unlockOnce);
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
   }, []);
 
   const persistSave = useCallback((updater: (prev: SaveData) => SaveData) => {
@@ -158,6 +177,7 @@ export default function App() {
           paintId: initial.selectedPaint,
           mode: initial.selectedMode,
           muted: initial.muted,
+          volume: initial.volume,
           customization: initial.customization,
           upgrades: initial.upgrades,
         }
@@ -198,6 +218,8 @@ export default function App() {
       if (!spec) return;
       persistSave((s) => {
         if (s.unlockedCars.includes(carId) || s.credits < spec.unlockCost) return s;
+        audioManager.unlock();
+        audioManager.playAirWrench();
         return {
           ...s,
           credits: s.credits - spec.unlockCost,
@@ -212,6 +234,8 @@ export default function App() {
 
   const handleSelectPaint = useCallback(
     (paintId: string) => {
+      audioManager.unlock();
+      audioManager.playAirWrench();
       persistSave((s) => ({ ...s, selectedPaint: paintId }));
       engineRef.current?.setSelection({ paintId });
     },
@@ -227,15 +251,27 @@ export default function App() {
   );
 
   const handleToggleMute = useCallback(() => {
+    audioManager.unlock();
     const nextMuted = engineRef.current?.toggleMute();
     if (typeof nextMuted === 'boolean') {
       persistSave((s) => ({ ...s, muted: nextMuted }));
     }
   }, [persistSave]);
 
+  const handleChangeVolume = useCallback(
+    (volume: number) => {
+      audioManager.unlock();
+      engineRef.current?.setVolume(volume);
+      persistSave((s) => ({ ...s, volume, muted: volume <= 0 }));
+    },
+    [persistSave]
+  );
+
   const handleClaimFreeReward = useCallback(() => {
+    audioManager.unlock();
     void showRewardedAd().then((rewarded) => {
       if (!rewarded) return;
+      audioManager.playCoin();
       persistSave((s) => ({
         ...s,
         credits: s.credits + 500,
@@ -249,6 +285,8 @@ export default function App() {
       if (s.nitroLevel >= 3) return s;
       const cost = s.nitroLevel * 800;
       if (s.credits < cost) return s;
+      audioManager.unlock();
+      audioManager.playAirWrench();
       const nextLevel = s.nitroLevel + 1;
       engineRef.current?.setNitroLevel(nextLevel);
       return { ...s, credits: s.credits - cost, nitroLevel: nextLevel };
@@ -256,6 +294,8 @@ export default function App() {
   }, [persistSave]);
 
   const handleWatchAd = useCallback(() => {
+    audioManager.unlock();
+    audioManager.playCoin();
     persistSave((s) => ({
       ...s,
       credits: s.credits + 500,
@@ -309,6 +349,8 @@ export default function App() {
   }, []);
 
   const handleOpenGarage = useCallback(() => {
+    audioManager.unlock();
+    audioManager.playUiClick();
     setStoreOpen(false);
     setSettingsOpen(false);
     setGarageOpen(true);
@@ -316,12 +358,15 @@ export default function App() {
   }, []);
 
   const handleCloseGarage = useCallback(() => {
+    audioManager.playUiClick();
     setGarageOpen(false);
     engineRef.current?.setGarageOpen(false);
   }, []);
 
   const handleUpdateCustomization = useCallback(
     (patch: Partial<CarCustomization>) => {
+      audioManager.unlock();
+      audioManager.playAirWrench();
       persistSave((s) => {
         const nextCustom = { ...s.customization, ...patch };
         engineRef.current?.setCustomization(nextCustom);
@@ -338,6 +383,8 @@ export default function App() {
         if (level >= 5) return s;
         const cost = UPGRADE_COSTS[level];
         if (s.credits < cost) return s;
+        audioManager.unlock();
+        audioManager.playAirWrench();
         const nextUpgrades = { ...s.upgrades, [stat]: level + 1 };
         engineRef.current?.setUpgrades(nextUpgrades);
         return { ...s, credits: s.credits - cost, upgrades: nextUpgrades };
@@ -347,6 +394,8 @@ export default function App() {
   );
 
   const handleGarageCameraPreset = useCallback((preset: GarageCameraPreset) => {
+    audioManager.unlock();
+    audioManager.playUiClick();
     engineRef.current?.setGarageCameraPreset(preset);
   }, []);
 
@@ -460,6 +509,7 @@ export default function App() {
           onUpdateCustomization={handleUpdateCustomization}
           onPurchaseUpgrade={handlePurchaseUpgrade}
           onCameraPreset={handleGarageCameraPreset}
+          onToggleMute={handleToggleMute}
           onWatchAdCoins={handleClaimFreeReward}
           onDriveNow={handlePlay}
         />
@@ -492,6 +542,7 @@ export default function App() {
           onPauseToggle={handlePauseToggle}
           onCycleCamera={handleCycleCamera}
           onToggleMute={handleToggleMute}
+          onChangeVolume={handleChangeVolume}
           onRestart={handlePlay}
           onMenu={handleReturnToMenu}
           onTouchInput={handleTouchInput}

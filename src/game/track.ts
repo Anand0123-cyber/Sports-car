@@ -484,7 +484,7 @@ export function buildTrack(spec: TrackSpec, maxAniso: number): BuiltTrack {
 
   // Sponsor trackside billboards placed clearly outside guardrails
   const sponsorConfigs = [
-    { title: 'APEX RUN', sub: 'GRAND PRIX SERIES', bg: '#0f172a', accent: '#f59e0b' },
+    { title: 'SPORTS CAR RASING', sub: 'SIMULATOR SERIES', bg: '#0f172a', accent: '#f59e0b' },
     { title: 'TURBO GT', sub: 'HIGH PERFORMANCE', bg: '#7f1d1d', accent: '#facc15' },
     { title: 'CARBON PRO', sub: 'AERO ENGINEERING', bg: '#1e293b', accent: '#22d3ee' },
   ];
