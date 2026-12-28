@@ -32,8 +32,13 @@ jobs:
       - name: Build Web App & Generate Android Project
         run: |
           npm run build
-          rm -f capacitor.config.json capacitor.config.ts
-          npx cap init "Sports Car Racing" "com.anand.sportscar" --web-dir dist
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.anand.sportscar",
+            "appName": "Sports Car Racing",
+            "webDir": "dist"
+          }
+          EOF
           npx cap add android
 
       - name: Inject AdMob App ID into AndroidManifest.xml
