@@ -1,0 +1,1064 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Apex Run — Ferrari 458 3D Highway Racing</title>
+  <style>
+    :root {
+      --bg: #07090f;
+      --panel: rgba(11, 15, 25, 0.86);
+      --border: rgba(255, 255, 255, 0.14);
+      --accent: #f59e0b;
+      --neon-cyan: #22d3ee;
+      --danger: #ef4444;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #canvas-container { position: fixed; inset: 0; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; }
+    .hidden { display: none !important; }
+
+    /* Top Currency Strip */
+    .top-bar {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; pointer-events: none;
+      gap: 10px;
+    }
+    .brand {
+      pointer-events: auto; font-weight: 800; font-style: italic; font-size: 20px;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      background: var(--panel); border: 1px solid var(--border); padding: 8px 14px; border-radius: 10px;
+    }
+    .brand span { color: var(--accent); }
+    .coin-pill {
+      pointer-events: auto; display: flex; align-items: center; gap: 10px;
+      background: var(--panel); border: 1px solid var(--border); padding: 7px 12px; border-radius: 10px;
+      font-variant-numeric: tabular-nums; font-weight: 700; font-size: 14px;
+    }
+    .coin-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); display: inline-block; }
+    .plus-btn {
+      background: var(--accent); color: #09090b; border: none; border-radius: 6px;
+      width: 24px; height: 24px; font-weight: 900; cursor: pointer; font-size: 16px; line-height: 1;
+    }
+
+    /* Ferrari .GLB Loading Progress Bar */
+    #model-loader {
+      position: fixed; inset: 0; z-index: 35;
+      background: rgba(7, 9, 15, 0.92);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 20px; transition: opacity 0.4s ease;
+    }
+    .loader-card {
+      width: min(400px, 90vw); background: #0c1018; border: 1px solid var(--border);
+      border-radius: 14px; padding: 20px;
+    }
+    .loader-title { font-weight: 800; font-style: italic; font-size: 18px; margin-bottom: 10px; }
+    .loader-row {
+      display: flex; justify-content: space-between; font-size: 12px;
+      font-weight: 600; color: var(--muted); margin-bottom: 8px;
+    }
+    .loader-track {
+      width: 100%; height: 6px; background: rgba(255,255,255,0.14); border-radius: 99px; overflow: hidden;
+    }
+    .loader-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, #ef4444, #f59e0b, #facc15);
+      transition: width 0.12s linear;
+    }
+    .retry-btn {
+      margin-top: 14px; background: var(--accent); color: #09090b; border: none;
+      border-radius: 8px; padding: 9px 16px; font-weight: 800; cursor: pointer; font-size: 12px;
+    }
+
+    /* Main Menu Showroom Overlay */
+    #menu-overlay {
+      position: fixed; inset: 0; z-index: 10; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+      padding: 20px; gap: 12px;
+    }
+    .menu-actions {
+      pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+      max-width: 780px; width: 100%;
+    }
+    .btn {
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      padding: 13px 20px; border-radius: 12px; font-size: 13px; font-weight: 700;
+      letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer;
+      transition: transform 0.14s ease, background 0.14s ease;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary {
+      background: linear-gradient(90deg, #facc15, #f59e0b); color: #09090b; border: none;
+      padding: 14px 36px; font-size: 16px; font-style: italic; font-weight: 900; min-width: 170px;
+    }
+    .btn-accent { border-color: rgba(34, 211, 238, 0.55); color: var(--neon-cyan); }
+    .btn-ad { border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
+
+    /* Placeholder Ad Banner Slot */
+    .ad-banner {
+      pointer-events: auto; width: 100%; max-width: 728px; min-height: 46px;
+      background: rgba(9, 13, 22, 0.85); border: 1px dashed rgba(255,255,255,0.22);
+      border-radius: 8px; display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 14px; font-size: 12px; color: var(--muted);
+    }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 40; background: rgba(4, 6, 12, 0.78);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal {
+      width: 100%; max-width: 580px; max-height: 86vh; overflow-y: auto;
+      background: #0c1018; border: 1px solid var(--border); border-radius: 16px; padding: 20px;
+    }
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 12px; border-bottom: 1px solid var(--border); margin-bottom: 14px;
+    }
+    .modal-head h2 { margin: 0; font-size: 20px; font-style: italic; text-transform: uppercase; }
+    .close-btn {
+      background: #181c28; color: #fff; border: 1px solid var(--border); border-radius: 8px;
+      width: 34px; height: 34px; cursor: pointer; font-size: 16px;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .card {
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .swatch { width: 100%; height: 28px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2); }
+    .card h4 { margin: 0; font-size: 13px; }
+    .card p { margin: 0; font-size: 11px; color: var(--muted); }
+    .card button {
+      margin-top: auto; background: var(--accent); color: #09090b; border: none;
+      border-radius: 8px; padding: 8px; font-weight: 800; font-size: 12px; cursor: pointer;
+    }
+    .card button.owned { background: #1e293b; color: #94a3b8; cursor: default; }
+    .card button.selected { background: var(--neon-cyan); color: #09090b; }
+
+    /* Racing HUD */
+    #hud-overlay { position: fixed; inset: 0; z-index: 15; pointer-events: none; }
+    .hud-score {
+      position: fixed; top: 68px; left: 16px; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px;
+      font-variant-numeric: tabular-nums; font-size: 13px;
+    }
+    .hud-score b { font-size: 20px; display: block; color: var(--neon-cyan); }
+    .speed-box {
+      position: fixed; bottom: 20px; right: 20px; background: var(--panel);
+      border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px;
+      min-width: 155px; text-align: right; font-variant-numeric: tabular-nums;
+    }
+    .speed-val { font-size: 40px; font-weight: 900; font-style: italic; line-height: 1; }
+    .speed-unit { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; }
+    .nitro-track {
+      margin-top: 8px; width: 100%; height: 6px; background: rgba(255,255,255,0.14);
+      border-radius: 99px; overflow: hidden;
+    }
+    .nitro-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f59e0b, #22d3ee); }
+
+    /* Mobile / Touch Controls */
+    .touch-left, .touch-right {
+      position: fixed; bottom: 20px; z-index: 25; display: flex; gap: 10px; pointer-events: auto;
+    }
+    .touch-left { left: 16px; }
+    .touch-right { right: 192px; }
+    .touch-btn {
+      width: 60px; height: 60px; border-radius: 14px;
+      border: 1px solid rgba(255,255,255,0.22); background: rgba(9, 13, 22, 0.72);
+      color: #fff; font-weight: 800; font-size: 13px; cursor: pointer;
+    }
+    .touch-btn:active, .touch-btn.active { background: rgba(245, 158, 11, 0.45); border-color: var(--accent); }
+    .touch-btn.nitro { border-color: rgba(34, 211, 238, 0.6); color: var(--neon-cyan); }
+    .hud-pause {
+      position: fixed; top: 68px; right: 16px; pointer-events: auto;
+      background: var(--panel); border: 1px solid var(--border); color: #fff;
+      border-radius: 10px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 12px;
+    }
+    .toast {
+      position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 60;
+      background: #0f172a; border: 1px solid var(--accent); color: #fde68a;
+      padding: 10px 18px; border-radius: 10px; font-weight: 700; font-size: 13px;
+      white-space: nowrap;
+    }
+    @media (max-width: 720px) {
+      .speed-box { bottom: 92px; right: 14px; min-width: 118px; padding: 8px 12px; }
+      .speed-val { font-size: 28px; }
+      .touch-right { right: 14px; }
+      .touch-btn { width: 52px; height: 52px; font-size: 11px; }
+    }
+  </style>
+
+  <!-- Official Three.js + Addons (GLTFLoader, DRACOLoader, RoomEnvironment) Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Persistent Top Strip -->
+  <div class="top-bar">
+    <div class="brand">APEX <span>RUN</span></div>
+    <div class="coin-pill">
+      <span class="coin-dot"></span>
+      <span id="coin-count">1,000</span>
+      <button class="plus-btn" id="open-shop-top" title="Open Shop">+</button>
+    </div>
+  </div>
+
+  <!-- Official Ferrari 458 .GLB Loading Screen -->
+  <div id="model-loader">
+    <div class="loader-card">
+      <div class="loader-title">APEX <span style="color:#f59e0b">RUN</span></div>
+      <div class="loader-row">
+        <span id="loader-label">Loading Ferrari 458 3D model...</span>
+        <span id="loader-pct">0%</span>
+      </div>
+      <div class="loader-track"><div class="loader-fill" id="loader-fill"></div></div>
+      <button id="loader-retry" class="retry-btn hidden">Retry Loading Model</button>
+    </div>
+  </div>
+
+  <!-- Main Menu Showroom Overlay -->
+  <div id="menu-overlay">
+    <div class="menu-actions">
+      <button class="btn btn-primary" id="btn-play">PLAY</button>
+      <button class="btn" id="btn-garage">GARAGE (Color)</button>
+      <button class="btn btn-accent" id="btn-shop">SHOP (Nitro / Coins)</button>
+      <button class="btn btn-ad" id="btn-watch-ad">Watch Ad +500 Coins</button>
+    </div>
+
+    <!-- =================================================================
+         BANNER AD PLACEHOLDER
+         Insert your real Google AdSense <ins class="adsbygoogle"> unit
+         or AdMob WebView bridge here after publishing on your domain.
+         ================================================================= -->
+    <div class="ad-banner" id="banner-ad-slot">
+      <span>Ad Banner Space · Replace with AdSense / AdMob Banner ID</span>
+      <span>728 × 90</span>
+    </div>
+  </div>
+
+  <!-- Active Racing HUD -->
+  <div id="hud-overlay" class="hidden">
+    <div class="hud-score">
+      DISTANCE / SCORE
+      <b id="hud-score-val">0</b>
+    </div>
+    <button class="hud-pause" id="btn-exit-menu">MENU</button>
+
+    <div class="speed-box">
+      <div class="speed-val" id="hud-speed">0</div>
+      <div class="speed-unit">KM/H</div>
+      <div class="nitro-track"><div class="nitro-fill" id="hud-nitro"></div></div>
+    </div>
+
+    <!-- On-Screen Mobile Touch Controls -->
+    <div class="touch-left">
+      <button class="touch-btn" id="t-left">LEFT</button>
+      <button class="touch-btn" id="t-right">RIGHT</button>
+    </div>
+    <div class="touch-right">
+      <button class="touch-btn nitro" id="t-nitro">NITRO</button>
+      <button class="touch-btn" id="t-brake">BRAKE</button>
+      <button class="touch-btn" id="t-gas">GAS</button>
+    </div>
+  </div>
+
+  <!-- Garage Modal (Change / Unlock Ferrari Paint Finishes) -->
+  <div id="garage-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Garage — Ferrari Paint Finishes</h2>
+        <button class="close-btn" data-close="garage-modal">×</button>
+      </div>
+      <div class="grid" id="garage-grid"></div>
+    </div>
+  </div>
+
+  <!-- Shop Modal (Nitro Upgrades + Simulated IAP Coin Packs) -->
+  <div id="shop-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Shop — Nitro &amp; Coins</h2>
+        <button class="close-btn" data-close="shop-modal">×</button>
+      </div>
+      <div class="grid" id="shop-grid"></div>
+      <div style="margin-top:14px; font-size:11px; color:#94a3b8; line-height:1.5;">
+        In-App Purchases are simulated locally for testing. Insert your real Stripe, Google Play Billing, or Apple StoreKit keys inside <code>PAYMENT_CONFIG</code> before launching.
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+    import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+
+    /* =========================================================================
+       OFFICIAL THREE.JS FERRARI 458 .GLB CONFIG
+       Swap MODEL_URL if you want to load a different .glb car later!
+       ========================================================================= */
+    const CAR_MODEL_CONFIG = {
+      MODEL_URL: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@dev/examples/models/gltf/ferrari.glb',
+      DRACO_DECODER_PATH: 'https://www.gstatic.com/draco/versioned/decoders/1.5.6/',
+      TARGET_LENGTH: 4.55,
+    };
+
+    /* =========================================================================
+       AD & PAYMENT CONFIGURATION — INSERT YOUR REAL IDs & KEYS HERE LATER
+       ========================================================================= */
+    const AD_CONFIG = {
+      ADSENSE_CLIENT_ID: '',        // e.g. 'ca-pub-XXXXXXXXXXXXXXXX'
+      ADSENSE_BANNER_SLOT: '',      // e.g. '1234567890'
+      ADMOB_APP_ID: '',             // e.g. 'ca-app-pub-XXXXXXXXXXXXXXXX~XXXXXXXXXX'
+      ADMOB_REWARDED_UNIT_ID: '',   // e.g. 'ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX'
+      REWARD_COINS: 500,
+    };
+
+    const PAYMENT_CONFIG = {
+      STRIPE_PUBLISHABLE_KEY: '',   // e.g. 'pk_live_...' (Never expose Secret Key!)
+      PRODUCT_COINS_5000: 'apex_coins_5000',
+      PRODUCT_AD_FREE: 'apex_remove_ads',
+      SIMULATE_IAP: true,
+    };
+
+    /* =========================================================================
+       PERSISTENT SAVE STATE (localStorage)
+       ========================================================================= */
+    const SAVE_KEY = 'apex_run_ferrari_v1';
+    const PAINTS = [
+      { id: 'corsa', name: 'Rosso Corsa', hex: '#d91a1a', price: 0 },
+      { id: 'giallo', name: 'Giallo Modena', hex: '#f5b800', price: 0 },
+      { id: 'bianco', name: 'Bianco Avus', hex: '#e5e7eb', price: 500 },
+      { id: 'blu', name: 'Blu Tour de France', hex: '#1d4ed8', price: 800 },
+      { id: 'verde', name: 'Verde British', hex: '#047857', price: 1100 },
+      { id: 'nero', name: 'Nero Daytona', hex: '#18181b', price: 1400 },
+    ];
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(SAVE_KEY);
+        if (raw) {
+          return {
+            coins: 1000, unlockedPaints: ['corsa', 'giallo'], selectedPaint: 'corsa',
+            nitroLevel: 1, adFree: false, bestScore: 0, ...JSON.parse(raw),
+          };
+        }
+      } catch {}
+      return { coins: 1000, unlockedPaints: ['corsa', 'giallo'], selectedPaint: 'corsa', nitroLevel: 1, adFree: false, bestScore: 0 };
+    }
+    function persist() {
+      try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch {}
+      updateCoinUI();
+    }
+    let state = loadState();
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function updateCoinUI() {
+      document.getElementById('coin-count').textContent = state.coins.toLocaleString();
+      if (state.adFree) document.getElementById('banner-ad-slot').classList.add('hidden');
+    }
+
+    /* =========================================================================
+       THREE.JS RENDERER, STUDIO ENVIRONMENT MAP & NEON NIGHT HIGHWAY
+       ========================================================================= */
+    const container = document.getElementById('canvas-container');
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070b18);
+    scene.fog = new THREE.FogExp2(0x070b18, 0.0085);
+
+    // Mandatory studio reflections so metallic clearcoat paint & chrome rims gleam!
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmremGenerator.dispose();
+
+    const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.2, 420);
+
+    // Three-point night highway lighting
+    scene.add(new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 1.1));
+    const keyLight = new THREE.DirectionalLight(0xf0f9ff, 2.2);
+    keyLight.position.set(16, 28, 18);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 90;
+    keyLight.shadow.camera.left = -28;
+    keyLight.shadow.camera.right = 28;
+    keyLight.shadow.camera.top = 28;
+    keyLight.shadow.camera.bottom = -28;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xf59e0b, 1.4);
+    rimLight.position.set(-16, 10, -20);
+    scene.add(rimLight);
+
+    const fillLight = new THREE.DirectionalLight(0x22d3ee, 0.75);
+    fillLight.position.set(18, 6, -12);
+    scene.add(fillLight);
+
+    function makeRoadTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#111622'; ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 4200; i++) {
+        ctx.fillStyle = `rgba(255,255,255,${Math.random() * 0.055})`;
+        ctx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
+      }
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillRect(18, 0, 8, 512);
+      ctx.fillRect(486, 0, 8, 512);
+      ctx.fillStyle = '#facc15';
+      for (let y = 16; y < 512; y += 128) {
+        ctx.fillRect(172, y, 6, 56);
+        ctx.fillRect(334, y, 6, 56);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 22);
+      tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      return tex;
+    }
+
+    const ROAD_WIDTH = 16;
+    const roadTex = makeRoadTexture();
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROAD_WIDTH, 360),
+      new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.42, metalness: 0.25 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.receiveShadow = true;
+    scene.add(road);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(600, 600),
+      new THREE.MeshStandardMaterial({ color: 0x050811, roughness: 0.9, metalness: 0.1 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.08;
+    scene.add(floor);
+
+    // Neon highway guard strips
+    const stripGeo = new THREE.BoxGeometry(0.18, 0.22, 360);
+    const leftStrip = new THREE.Mesh(stripGeo, new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+    leftStrip.position.set(-ROAD_WIDTH / 2 - 0.15, 0.18, 0);
+    const rightStrip = new THREE.Mesh(stripGeo, new THREE.MeshBasicMaterial({ color: 0xf59e0b }));
+    rightStrip.position.set(ROAD_WIDTH / 2 + 0.15, 0.18, 0);
+    scene.add(leftStrip, rightStrip);
+
+    // Street lights & skyline
+    const lampGroup = [];
+    const poleGeo = new THREE.CylinderGeometry(0.1, 0.14, 7, 6);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 });
+    const bulbGeo = new THREE.BoxGeometry(1.4, 0.2, 0.4);
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+
+    for (let i = 0; i < 16; i++) {
+      const z = -150 + i * 20;
+      for (const side of [-1, 1]) {
+        const g = new THREE.Group();
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.set(side * (ROAD_WIDTH / 2 + 1.3), 3.5, 0);
+        const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+        bulb.position.set(side * (ROAD_WIDTH / 2 + 0.7), 7.0, 0);
+        g.add(pole, bulb);
+        g.position.z = z;
+        scene.add(g);
+        lampGroup.push(g);
+      }
+    }
+
+    const towers = [];
+    const towerGeo = new THREE.BoxGeometry(1, 1, 1);
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x1e293b, emissiveIntensity: 0.85, roughness: 0.4 });
+    for (let i = 0; i < 24; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const h = 18 + Math.random() * 52;
+      const m = new THREE.Mesh(towerGeo, towerMat);
+      m.scale.set(10 + Math.random() * 14, h, 10 + Math.random() * 14);
+      m.position.set(side * (24 + Math.random() * 34), h / 2 - 0.1, -180 + Math.random() * 320);
+      scene.add(m);
+      towers.push(m);
+    }
+
+    /* =========================================================================
+       PLAYER ANCHOR & OFFICIAL FERRARI 458 .GLB LOADER (No Box Car Fallback!)
+       ========================================================================= */
+    const carAnchor = new THREE.Group();
+    scene.add(carAnchor);
+
+    const headBeam = new THREE.SpotLight(0xe0f2fe, 6.0, 46, Math.PI / 5, 0.5, 1.2);
+    headBeam.position.set(0, 0.72, -2.1);
+    headBeam.target.position.set(0, 0, -24);
+    carAnchor.add(headBeam, headBeam.target);
+
+    const nitroFlames = [];
+    const flameGeo = new THREE.ConeGeometry(0.11, 1.15, 8);
+    flameGeo.rotateX(Math.PI / 2);
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.9 });
+    for (const fx of [-0.26, 0.26]) {
+      const fl = new THREE.Mesh(flameGeo, flameMat);
+      fl.position.set(fx, 0.34, 2.55);
+      fl.visible = false;
+      carAnchor.add(fl);
+      nitroFlames.push(fl);
+    }
+
+    // Shared Glossy Ferrari Clearcoat Body Paint Material
+    const initialPaintHex = PAINTS.find((p) => p.id === state.selectedPaint)?.hex || '#d91a1a';
+    const bodyPaintMaterial = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(initialPaintHex),
+      metalness: 0.9,
+      roughness: 0.2,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+    });
+
+    const chromeRimMaterial = new THREE.MeshStandardMaterial({
+      color: 0xe5e7eb,
+      metalness: 1.0,
+      roughness: 0.12,
+    });
+
+    const tintedGlassMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0x0b1220,
+      metalness: 0.2,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.62,
+    });
+
+    let carLoaded = false;
+    const wheelMeshes = [];      // wheel_fl, wheel_fr, wheel_rl, wheel_rr
+    const frontSteerPivots = []; // pivot wrappers around wheel_fl and wheel_fr
+
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath(CAR_MODEL_CONFIG.DRACO_DECODER_PATH);
+
+    const gltfLoader = new GLTFLoader();
+    gltfLoader.setDRACOLoader(dracoLoader);
+
+    const loaderOverlay = document.getElementById('model-loader');
+    const loaderLabel = document.getElementById('loader-label');
+    const loaderPct = document.getElementById('loader-pct');
+    const loaderFill = document.getElementById('loader-fill');
+    const loaderRetry = document.getElementById('loader-retry');
+
+    function loadFerrariModel() {
+      loaderRetry.classList.add('hidden');
+      loaderLabel.textContent = 'Loading Ferrari 458 3D model...';
+      loaderPct.textContent = '0%';
+      loaderFill.style.width = '0%';
+      loaderOverlay.classList.remove('hidden');
+      loaderOverlay.style.opacity = '1';
+
+      gltfLoader.load(
+        CAR_MODEL_CONFIG.MODEL_URL,
+        (gltf) => {
+          const model = gltf.scene;
+
+          // Clear previous refs if retrying
+          wheelMeshes.length = 0;
+          frontSteerPivots.length = 0;
+
+          // Apply exact PBR materials by mesh name from official ferrari.glb
+          const targetWheelNames = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'];
+          const targetRimNames = ['rim_fl', 'rim_fr', 'rim_rl', 'rim_rr'];
+          const foundWheels = new Map();
+
+          model.traverse((obj) => {
+            if (obj.isMesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+
+              const name = (obj.name || '').toLowerCase();
+              if (name === 'body' || name.includes('car_body')) {
+                obj.material = bodyPaintMaterial;
+              } else if (targetRimNames.includes(name)) {
+                obj.material = chromeRimMaterial;
+              } else if (name === 'glass' || name.includes('window')) {
+                obj.material = tintedGlassMaterial;
+              }
+            }
+
+            const objName = (obj.name || '').toLowerCase();
+            if (targetWheelNames.includes(objName) && !foundWheels.has(objName)) {
+              foundWheels.set(objName, obj);
+            }
+          });
+
+          // Scale uniformly to match highway track width & ground flush at y = 0
+          const rawBox = new THREE.Box3().setFromObject(model);
+          const rawSize = new THREE.Vector3();
+          rawBox.getSize(rawSize);
+          const lengthAxis = Math.max(rawSize.x, rawSize.z, 0.001);
+          model.scale.setScalar(CAR_MODEL_CONFIG.TARGET_LENGTH / lengthAxis);
+          model.updateMatrixWorld(true);
+
+          const scaledBox = new THREE.Box3().setFromObject(model);
+          const scaledCenter = new THREE.Vector3();
+          scaledBox.getCenter(scaledCenter);
+          model.position.x -= scaledCenter.x;
+          model.position.z -= scaledCenter.z;
+          model.position.y -= scaledBox.min.y;
+          model.updateMatrixWorld(true);
+
+          // Wrap wheel_fl & wheel_fr inside steering pivot groups so they BOTH spin & turn!
+          ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'].forEach((wName) => {
+            const wObj = foundWheels.get(wName);
+            if (!wObj) return;
+
+            const isFront = wName === 'wheel_fl' || wName === 'wheel_fr';
+            if (isFront && wObj.parent) {
+              const pivot = new THREE.Group();
+              pivot.position.copy(wObj.position);
+              wObj.parent.add(pivot);
+              wObj.position.set(0, 0, 0);
+              pivot.add(wObj);
+              frontSteerPivots.push(pivot);
+            }
+            wheelMeshes.push(wObj);
+          });
+
+          carAnchor.add(model);
+          carLoaded = true;
+
+          loaderLabel.textContent = 'Ferrari 458 Ready';
+          loaderPct.textContent = '100%';
+          loaderFill.style.width = '100%';
+          setTimeout(() => {
+            loaderOverlay.style.opacity = '0';
+            setTimeout(() => loaderOverlay.classList.add('hidden'), 420);
+          }, 260);
+        },
+        (xhr) => {
+          if (xhr.lengthComputable && xhr.total > 0) {
+            const pct = Math.min(99, Math.round((xhr.loaded / xhr.total) * 100));
+            loaderPct.textContent = `${pct}%`;
+            loaderFill.style.width = `${pct}%`;
+          } else {
+            loaderLabel.textContent = 'Downloading Ferrari 458 (.glb)...';
+            loaderFill.style.width = '58%';
+          }
+        },
+        (err) => {
+          console.error('Failed to load official Ferrari GLB:', err);
+          loaderLabel.textContent = 'Network error loading Ferrari 458 .glb';
+          loaderPct.textContent = 'Error';
+          loaderRetry.classList.remove('hidden');
+        }
+      );
+    }
+
+    loaderRetry.onclick = loadFerrariModel;
+    loadFerrariModel();
+
+    /* =========================================================================
+       SLEEK AERODYNAMIC OPPONENT / TRAFFIC CARS (Bevelled ExtrudeGeometry!)
+       ========================================================================= */
+    function createAeroOpponentCar(hexColor) {
+      const car = new THREE.Group();
+
+      const paintMat = new THREE.MeshPhysicalMaterial({
+        color: hexColor,
+        metalness: 0.78,
+        roughness: 0.24,
+        clearcoat: 0.9,
+        clearcoatRoughness: 0.12,
+      });
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: 0x0b1220,
+        metalness: 0.25,
+        roughness: 0.08,
+        clearcoat: 1.0,
+      });
+      const carbonMat = new THREE.MeshStandardMaterial({ color: 0x16181f, metalness: 0.4, roughness: 0.48 });
+      const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.88 });
+      const rimMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.9, roughness: 0.2 });
+
+      // Curved sculpted supercar side silhouette (front nose points -Z after rotateY(PI/2))
+      const profile = new THREE.Shape();
+      profile.moveTo(-2.05, 0.28);
+      profile.lineTo(1.98, 0.22);
+      profile.quadraticCurveTo(2.22, 0.34, 2.1, 0.52);
+      profile.quadraticCurveTo(1.62, 0.72, 1.02, 0.79);
+      profile.lineTo(0.32, 0.88);
+      profile.quadraticCurveTo(-0.42, 0.96, -1.24, 0.89);
+      profile.lineTo(-1.95, 0.8);
+      profile.quadraticCurveTo(-2.14, 0.7, -2.08, 0.4);
+      profile.closePath();
+
+      const bodyW = 1.62;
+      const bodyGeo = new THREE.ExtrudeGeometry(profile, {
+        depth: bodyW,
+        bevelEnabled: true,
+        bevelThickness: 0.12,
+        bevelSize: 0.06,
+        bevelSegments: 3,
+        curveSegments: 10,
+      });
+      bodyGeo.translate(0, 0, -bodyW / 2);
+      bodyGeo.rotateY(Math.PI / 2);
+      const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      car.add(bodyMesh);
+
+      // Curved aerodynamic windshield & canopy
+      const canopy = new THREE.Shape();
+      canopy.moveTo(-1.05, 0.84);
+      canopy.lineTo(0.95, 0.72);
+      canopy.quadraticCurveTo(0.32, 1.15, -0.25, 1.16);
+      canopy.quadraticCurveTo(-0.75, 1.12, -1.05, 0.84);
+      canopy.closePath();
+
+      const canopyW = 1.24;
+      const canopyGeo = new THREE.ExtrudeGeometry(canopy, {
+        depth: canopyW,
+        bevelEnabled: true,
+        bevelThickness: 0.08,
+        bevelSize: 0.04,
+        bevelSegments: 2,
+        curveSegments: 8,
+      });
+      canopyGeo.translate(0, 0, -canopyW / 2);
+      canopyGeo.rotateY(Math.PI / 2);
+      const canopyMesh = new THREE.Mesh(canopyGeo, glassMat);
+      canopyMesh.castShadow = true;
+      car.add(canopyMesh);
+
+      // Rear GT spoiler on twin pylons
+      const pylonGeo = new THREE.BoxGeometry(0.06, 0.28, 0.24);
+      for (const sx of [-0.56, 0.56]) {
+        const py = new THREE.Mesh(pylonGeo, carbonMat);
+        py.position.set(sx, 0.94, 1.88);
+        py.rotation.x = -0.18;
+        car.add(py);
+      }
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.06, 0.34), carbonMat);
+      wing.position.set(0, 1.09, 1.94);
+      wing.rotation.x = 0.08;
+      car.add(wing);
+
+      // Front carbon splitter & glowing LED headlights + rear taillight bar
+      const splitter = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.06, 0.36), carbonMat);
+      splitter.position.set(0, 0.19, -2.02);
+      car.add(splitter);
+
+      const hlMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+      for (const sx of [-0.62, 0.62]) {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.12), hlMat);
+        hl.position.set(sx, 0.53, -1.98);
+        car.add(hl);
+      }
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.075, 0.08), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+      tl.position.set(0, 0.67, 2.08);
+      car.add(tl);
+
+      // 4 Spinning Wheels
+      const wheels = [];
+      const wGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.26, 16);
+      wGeo.rotateZ(Math.PI / 2);
+      const rGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.28, 10);
+      rGeo.rotateZ(Math.PI / 2);
+      for (const [wx, wz] of [[-0.9, -1.26], [0.9, -1.26], [-0.92, 1.24], [0.92, 1.24]]) {
+        const wg = new THREE.Group();
+        wg.position.set(wx, 0.35, wz);
+        wg.add(new THREE.Mesh(wGeo, tireMat), new THREE.Mesh(rGeo, rimMat));
+        car.add(wg);
+        wheels.push(wg);
+      }
+
+      return { group: car, wheels };
+    }
+
+    const opponents = [];
+    const oppColors = [0x2563eb, 0x059669, 0xe5e7eb, 0xf59e0b, 0x7c3aed, 0x475569];
+    for (let i = 0; i < 6; i++) {
+      const opp = createAeroOpponentCar(oppColors[i % oppColors.length]);
+      opp.group.position.set([-4.8, 0, 4.8][i % 3], 0, -45 - i * 40);
+      scene.add(opp.group);
+      opponents.push(opp);
+    }
+
+    /* =========================================================================
+       CONTROLS & GAMEPLAY LOOP
+       ========================================================================= */
+    let mode = 'menu';
+    let orbitAngle = 0.72;
+    let speedKmh = 0;
+    let playerX = 0;
+    let nitro = 1.0;
+    let score = 0;
+    const keys = { left: false, right: false, gas: false, brake: false, nitro: false };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = true;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = true;
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.gas = true;
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.brake = true;
+      if (e.code === 'Space' || e.code === 'ShiftLeft') keys.nitro = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') keys.left = false;
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') keys.right = false;
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') keys.gas = false;
+      if (e.code === 'ArrowDown' || e.code === 'KeyS') keys.brake = false;
+      if (e.code === 'Space' || e.code === 'ShiftLeft') keys.nitro = false;
+    });
+
+    const bindTouch = (id, key) => {
+      const el = document.getElementById(id);
+      const set = (v) => { keys[key] = v; el.classList.toggle('active', v); };
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); set(true); });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => el.addEventListener(ev, () => set(false)));
+    };
+    bindTouch('t-left', 'left');
+    bindTouch('t-right', 'right');
+    bindTouch('t-gas', 'gas');
+    bindTouch('t-brake', 'brake');
+    bindTouch('t-nitro', 'nitro');
+
+    let last = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+
+      if (mode === 'menu') {
+        orbitAngle += dt * 0.28;
+        camera.position.set(Math.sin(orbitAngle) * 6.8, 2.25, Math.cos(orbitAngle) * 6.8);
+        camera.lookAt(0, 0.65, 0);
+        carAnchor.position.set(0, 0, 0);
+        carAnchor.rotation.y = 0;
+        wheelMeshes.forEach((w) => (w.rotation.x -= dt * 3.0));
+        frontSteerPivots.forEach((p) => (p.rotation.y = THREE.MathUtils.lerp(p.rotation.y, 0, dt * 6)));
+        nitroFlames.forEach((f) => (f.visible = false));
+      } else {
+        const maxSpeed = 300 + state.nitroLevel * 28;
+        const useNitro = keys.nitro && nitro > 0.03;
+        if (useNitro) {
+          speedKmh = Math.min(maxSpeed + 85, speedKmh + (245 + state.nitroLevel * 35) * dt);
+          nitro = Math.max(0, nitro - dt * (0.32 - state.nitroLevel * 0.04));
+        } else if (keys.brake) {
+          speedKmh = Math.max(0, speedKmh - 210 * dt);
+          nitro = Math.min(1, nitro + dt * 0.08);
+        } else if (keys.gas) {
+          speedKmh = Math.min(maxSpeed, speedKmh + 130 * dt);
+          nitro = Math.min(1, nitro + dt * 0.05);
+        } else {
+          speedKmh = Math.max(0, speedKmh - 42 * dt);
+          nitro = Math.min(1, nitro + dt * 0.06);
+        }
+
+        const worldSpeed = speedKmh / 3.4;
+        const steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+        playerX = THREE.MathUtils.clamp(playerX + steer * (10 + speedKmh * 0.025) * dt, -6.4, 6.4);
+        carAnchor.position.x = THREE.MathUtils.lerp(carAnchor.position.x, playerX, dt * 10);
+        carAnchor.rotation.y = THREE.MathUtils.lerp(carAnchor.rotation.y, -steer * 0.14, dt * 8);
+
+        // Spin wheel_fl, wheel_fr, wheel_rl, wheel_rr & steer front wheel pivots!
+        wheelMeshes.forEach((w) => (w.rotation.x -= worldSpeed * dt * 1.15));
+        frontSteerPivots.forEach((p) => {
+          p.rotation.y = THREE.MathUtils.lerp(p.rotation.y, -steer * 0.36, dt * 10);
+        });
+
+        nitroFlames.forEach((f) => {
+          f.visible = useNitro;
+          if (useNitro) f.scale.set(1, 1, 0.8 + Math.random() * 0.7);
+        });
+
+        roadTex.offset.y -= worldSpeed * dt * 0.06;
+        lampGroup.forEach((l) => {
+          l.position.z += worldSpeed * dt;
+          if (l.position.z > 24) l.position.z -= 320;
+        });
+        towers.forEach((t) => {
+          t.position.z += worldSpeed * dt;
+          if (t.position.z > 30) t.position.z -= 340;
+        });
+        opponents.forEach((opp) => {
+          opp.group.position.z += (worldSpeed - 22) * dt;
+          opp.wheels.forEach((w) => (w.rotation.x -= dt * 14));
+          if (opp.group.position.z > 22) {
+            opp.group.position.z = -180 - Math.random() * 90;
+            opp.group.position.x = [-4.8, 0, 4.8][Math.floor(Math.random() * 3)];
+          }
+          if (Math.abs(opp.group.position.z) < 4.2 && Math.abs(opp.group.position.x - carAnchor.position.x) < 1.9) {
+            speedKmh = Math.max(45, speedKmh * 0.55);
+            opp.group.position.z = -170;
+            showToast('Collision! -Speed');
+          }
+        });
+
+        score += speedKmh * dt * 0.25;
+        document.getElementById('hud-speed').textContent = Math.round(speedKmh);
+        document.getElementById('hud-score-val').textContent = Math.round(score).toLocaleString();
+        document.getElementById('hud-nitro').style.width = `${Math.round(nitro * 100)}%`;
+
+        camera.position.lerp(new THREE.Vector3(carAnchor.position.x * 0.78, 3.35, 8.2), dt * 6);
+        camera.lookAt(carAnchor.position.x * 0.65, 0.9, -14);
+        camera.fov = THREE.MathUtils.lerp(camera.fov, 58 + (speedKmh / 380) * 16 + (useNitro ? 8 : 0), dt * 5);
+        camera.updateProjectionMatrix();
+      }
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(animate);
+
+    /* =========================================================================
+       UI HANDLERS: PLAY, GARAGE, SHOP, REWARDED AD
+       ========================================================================= */
+    function renderGarage() {
+      const grid = document.getElementById('garage-grid');
+      grid.innerHTML = '';
+      PAINTS.forEach((p) => {
+        const owned = state.unlockedPaints.includes(p.id);
+        const active = state.selectedPaint === p.id;
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `<div class="swatch" style="background:${p.hex}"></div><h4>${p.name}</h4><p>${owned ? 'Unlocked' : `${p.price.toLocaleString()} coins`}</p>`;
+        const btn = document.createElement('button');
+        if (active) { btn.textContent = 'EQUIPPED'; btn.className = 'selected'; }
+        else if (owned) { btn.textContent = 'SELECT'; }
+        else { btn.textContent = `BUY · ${p.price}`; }
+        btn.onclick = () => {
+          if (owned) {
+            state.selectedPaint = p.id;
+            bodyPaintMaterial.color.set(p.hex);
+            persist(); renderGarage();
+          } else if (state.coins >= p.price) {
+            state.coins -= p.price;
+            state.unlockedPaints.push(p.id);
+            state.selectedPaint = p.id;
+            bodyPaintMaterial.color.set(p.hex);
+            persist(); renderGarage();
+            showToast(`${p.name} applied to Ferrari 458!`);
+          } else {
+            showToast('Not enough coins — watch an ad or visit Shop.');
+          }
+        };
+        card.appendChild(btn); grid.appendChild(card);
+      });
+    }
+
+    function renderShop() {
+      const grid = document.getElementById('shop-grid');
+      grid.innerHTML = '';
+      const nitroCost = state.nitroLevel * 800;
+      const items = [
+        {
+          title: `Nitro Upgrade Lv.${state.nitroLevel}`,
+          desc: state.nitroLevel >= 3 ? 'Max power reached!' : 'Higher boost speed & longer tank.',
+          cta: state.nitroLevel >= 3 ? 'MAXED' : `UPGRADE · ${nitroCost}`,
+          disabled: state.nitroLevel >= 3,
+          action: () => {
+            if (state.coins < nitroCost) return showToast('Not enough coins!');
+            state.coins -= nitroCost; state.nitroLevel++; persist(); renderShop();
+            showToast(`Nitro upgraded to Level ${state.nitroLevel}!`);
+          },
+        },
+        {
+          title: '5,000 Coins Pack',
+          desc: 'Simulated In-App Purchase ($1.99)',
+          cta: 'BUY $1.99 (DEMO)',
+          action: () => {
+            state.coins += 5000; persist(); renderShop();
+            showToast('+5,000 Coins added (demo purchase).');
+          },
+        },
+        {
+          title: 'Remove Ads',
+          desc: state.adFree ? 'Ads permanently removed.' : 'Simulated IAP ($2.99)',
+          cta: state.adFree ? 'OWNED' : 'BUY $2.99 (DEMO)',
+          disabled: state.adFree,
+          action: () => {
+            state.adFree = true; persist(); renderShop();
+            showToast('Ads removed!');
+          },
+        },
+      ];
+      items.forEach((it) => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `<h4>${it.title}</h4><p>${it.desc}</p>`;
+        const btn = document.createElement('button');
+        btn.textContent = it.cta;
+        if (it.disabled) { btn.className = 'owned'; btn.disabled = true; }
+        btn.onclick = it.action;
+        card.appendChild(btn); grid.appendChild(card);
+      });
+    }
+
+    document.getElementById('btn-play').onclick = () => {
+      if (!carLoaded) return showToast('Still loading Ferrari 458 model...');
+      mode = 'race'; score = 0; speedKmh = 40; nitro = 1;
+      document.getElementById('menu-overlay').classList.add('hidden');
+      document.getElementById('hud-overlay').classList.remove('hidden');
+    };
+    document.getElementById('btn-exit-menu').onclick = () => {
+      const bonus = Math.max(50, Math.round(score * 0.25));
+      state.coins += bonus; persist();
+      mode = 'menu';
+      document.getElementById('hud-overlay').classList.add('hidden');
+      document.getElementById('menu-overlay').classList.remove('hidden');
+      showToast(`Run ended! +${bonus} coins earned.`);
+    };
+    document.getElementById('btn-garage').onclick = () => { renderGarage(); document.getElementById('garage-modal').classList.remove('hidden'); };
+    document.getElementById('btn-shop').onclick = () => { renderShop(); document.getElementById('shop-modal').classList.remove('hidden'); };
+    document.getElementById('open-shop-top').onclick = () => { renderShop(); document.getElementById('shop-modal').classList.remove('hidden'); };
+    document.getElementById('btn-watch-ad').onclick = () => {
+      // TODO: Trigger real AdMob Rewarded Video here (AD_CONFIG.ADMOB_REWARDED_UNIT_ID)
+      state.coins += AD_CONFIG.REWARD_COINS;
+      persist();
+      showToast(`Ad complete! +${AD_CONFIG.REWARD_COINS} Coins earned.`);
+    };
+    document.querySelectorAll('[data-close]').forEach((b) => {
+      b.onclick = () => document.getElementById(b.dataset.close).classList.add('hidden');
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    updateCoinUI();
+  </script>
+</body>
+</html>

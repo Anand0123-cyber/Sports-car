@@ -1,0 +1,468 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ApexGameEngine } from './game/engine';
+import { DEFAULT_SAVE, loadSave, writeSave } from './game/storage';
+import {
+  CAR_SPECS,
+  CarId,
+  ControlInput,
+  FinishSummary,
+  GameMode,
+  HudSnapshot,
+  SaveData,
+  TrackId,
+} from './game/types';
+import { HomeFrontPage } from './components/HomeFrontPage';
+import { GarageModal } from './components/GarageModal';
+import { StoreModal, StoreOffer, StoreTab } from './components/StoreModal';
+import { SettingsModal } from './components/SettingsModal';
+import { Hud } from './components/Hud';
+import { FinishModal } from './components/FinishModal';
+import { LoadingScreen } from './components/LoadingScreen';
+import {
+  initMonetizationBridge,
+  showInterstitialAd,
+  showRewardedAd,
+} from './game/monetization';
+
+initMonetizationBridge();
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<ApexGameEngine | null>(null);
+
+  const [save, setSave] = useState<SaveData>(() => loadSave());
+  const saveRef = useRef<SaveData>(save);
+  saveRef.current = save;
+
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
+  const [isTouch, setIsTouch] = useState(false);
+  const [engineReady, setEngineReady] = useState(false);
+  const [showLoading, setShowLoading] = useState(true);
+  const [modelStatus, setModelStatus] = useState<{
+    loading: boolean;
+    progress: number;
+    error: string | null;
+    modelName: string;
+  }>({ loading: true, progress: 0, error: null, modelName: 'Bugatti EB110 SS' });
+
+  const [storeOpen, setStoreOpen] = useState(false);
+  const [storeTab, setStoreTab] = useState<StoreTab>('featured');
+  const [garageOpen, setGarageOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(pointer: coarse)');
+    setIsTouch(mq.matches || navigator.maxTouchPoints > 0);
+    const handler = (e: MediaQueryListEvent) => setIsTouch(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, []);
+
+  const persistSave = useCallback((updater: (prev: SaveData) => SaveData) => {
+    setSave((prev) => {
+      const next = updater(prev);
+      writeSave(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+
+    const initial = saveRef.current;
+    try {
+      const engine = new ApexGameEngine(
+        mount,
+        {
+          onHudUpdate: (snapshot) => {
+            setHud(snapshot);
+          },
+          onFinish: (rawSummary) => {
+            const prev = saveRef.current;
+            const trackId = prev.selectedTrack;
+            let newBest = false;
+            let unlockedCarName: string | null = null;
+            const nextUnlocked = new Set<CarId>(prev.unlockedCars);
+            const nextBestTimes = { ...prev.bestTimesMs };
+            let nextBestHighway = prev.bestHighwayScore;
+            let nextWins = prev.wins;
+
+            if (rawSummary.mode === 'circuit') {
+              if (rawSummary.position === 1) {
+                nextWins += 1;
+              }
+              const existing = nextBestTimes[trackId];
+              if (!existing || rawSummary.raceTimeMs < existing) {
+                nextBestTimes[trackId] = rawSummary.raceTimeMs;
+                newBest = true;
+              }
+            } else if (rawSummary.score > prev.bestHighwayScore) {
+              nextBestHighway = rawSummary.score;
+              newBest = true;
+            }
+
+            if (rawSummary.mode === 'circuit' && rawSummary.position === 1 && !nextUnlocked.has('hyperion')) {
+              nextUnlocked.add('hyperion');
+              unlockedCarName = 'Bugatti EB110 LM';
+            }
+
+            const creditsEarned = prev.vipPass
+              ? rawSummary.creditsEarned * 2
+              : rawSummary.creditsEarned;
+
+            const totalXp = prev.xp + rawSummary.xpEarned;
+            const levelsGained = Math.floor(totalXp / 100);
+            const newLevel = prev.level + levelsGained;
+            const newXp = totalXp % 100;
+            const levelBonusCredits = levelsGained * 500;
+
+            const finalSummary: FinishSummary = {
+              ...rawSummary,
+              creditsEarned,
+              leveledUp: levelsGained > 0,
+              newLevel,
+              newBest,
+              unlockedCarName,
+            };
+
+            persistSave((s) => ({
+              ...s,
+              credits: s.credits + creditsEarned + levelBonusCredits,
+              wrenches: s.wrenches + rawSummary.wrenchesEarned,
+              xp: newXp,
+              level: newLevel,
+              unlockedCars: Array.from(nextUnlocked),
+              bestTimesMs: nextBestTimes,
+              bestHighwayScore: nextBestHighway,
+              wins: nextWins,
+            }));
+            setFinishSummary(finalSummary);
+            if (!prev.adFree) {
+              void showInterstitialAd();
+            }
+          },
+          onContextLost: () => setContextLost(true),
+          onContextRestored: () => setContextLost(false),
+          onModelStatus: (status) => setModelStatus(status),
+        },
+        {
+          trackId: initial.selectedTrack,
+          carId: initial.selectedCar,
+          paintId: initial.selectedPaint,
+          mode: initial.selectedMode,
+          muted: initial.muted,
+        }
+      );
+
+      engine.setNitroLevel(initial.nitroLevel);
+      engineRef.current = engine;
+    } catch {
+      setContextLost(true);
+    } finally {
+      setEngineReady(true);
+    }
+
+    return () => {
+      engineRef.current?.dispose();
+      engineRef.current = null;
+    };
+  }, [persistSave]);
+
+  const handleSelectMode = useCallback(
+    (mode: GameMode) => {
+      persistSave((s) => ({ ...s, selectedMode: mode }));
+      engineRef.current?.setSelection({ mode });
+    },
+    [persistSave]
+  );
+
+  const handleSelectCar = useCallback(
+    (carId: CarId) => {
+      persistSave((s) => ({ ...s, selectedCar: carId }));
+      engineRef.current?.setSelection({ carId });
+    },
+    [persistSave]
+  );
+
+  const handleUnlockCar = useCallback(
+    (carId: CarId) => {
+      const spec = CAR_SPECS.find((c) => c.id === carId);
+      if (!spec) return;
+      persistSave((s) => {
+        if (s.unlockedCars.includes(carId) || s.credits < spec.unlockCost) return s;
+        return {
+          ...s,
+          credits: s.credits - spec.unlockCost,
+          unlockedCars: [...s.unlockedCars, carId],
+          selectedCar: carId,
+        };
+      });
+      engineRef.current?.setSelection({ carId });
+    },
+    [persistSave]
+  );
+
+  const handleSelectPaint = useCallback(
+    (paintId: string) => {
+      persistSave((s) => ({ ...s, selectedPaint: paintId }));
+      engineRef.current?.setSelection({ paintId });
+    },
+    [persistSave]
+  );
+
+  const handleSelectTrack = useCallback(
+    (trackId: TrackId) => {
+      persistSave((s) => ({ ...s, selectedTrack: trackId }));
+      engineRef.current?.setSelection({ trackId });
+    },
+    [persistSave]
+  );
+
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = engineRef.current?.toggleMute();
+    if (typeof nextMuted === 'boolean') {
+      persistSave((s) => ({ ...s, muted: nextMuted }));
+    }
+  }, [persistSave]);
+
+  const handleClaimFreeReward = useCallback(() => {
+    void showRewardedAd().then((rewarded) => {
+      if (!rewarded) return;
+      persistSave((s) => ({
+        ...s,
+        credits: s.credits + 500,
+        lastRewardAt: Date.now(),
+      }));
+    });
+  }, [persistSave]);
+
+  const handleUpgradeNitro = useCallback(() => {
+    persistSave((s) => {
+      if (s.nitroLevel >= 3) return s;
+      const cost = s.nitroLevel * 800;
+      if (s.credits < cost) return s;
+      const nextLevel = s.nitroLevel + 1;
+      engineRef.current?.setNitroLevel(nextLevel);
+      return { ...s, credits: s.credits - cost, nitroLevel: nextLevel };
+    });
+  }, [persistSave]);
+
+  const handleWatchAd = useCallback(() => {
+    persistSave((s) => ({
+      ...s,
+      credits: s.credits + 500,
+    }));
+  }, [persistSave]);
+
+  const handlePurchase = useCallback(
+    (offer: StoreOffer) => {
+      persistSave((s) => {
+        const nextDiamonds =
+          s.diamonds -
+          (offer.priceCurrency === 'diamonds' ? offer.diamondCost ?? 0 : 0) +
+          (offer.grants.diamonds ?? 0);
+        const nextUnlocked = offer.grants.unlockAllCars
+          ? Array.from(new Set<CarId>(CAR_SPECS.map((c) => c.id)))
+          : s.unlockedCars;
+
+        return {
+          ...s,
+          diamonds: Math.max(0, nextDiamonds),
+          credits: s.credits + (offer.grants.credits ?? 0),
+          wrenches: s.wrenches + (offer.grants.wrenches ?? 0),
+          adFree: s.adFree || Boolean(offer.grants.adFree),
+          vipPass: s.vipPass || Boolean(offer.grants.vipPass),
+          unlockedCars: nextUnlocked,
+        };
+      });
+    },
+    [persistSave]
+  );
+
+  const handleResetProgress = useCallback(() => {
+    persistSave(() => ({ ...DEFAULT_SAVE }));
+    engineRef.current?.setNitroLevel(DEFAULT_SAVE.nitroLevel);
+    engineRef.current?.setSelection({
+      trackId: DEFAULT_SAVE.selectedTrack,
+      carId: DEFAULT_SAVE.selectedCar,
+      paintId: DEFAULT_SAVE.selectedPaint,
+      mode: DEFAULT_SAVE.selectedMode,
+    });
+  }, [persistSave]);
+
+  const handleOpenStore = useCallback((tab: StoreTab) => {
+    setStoreTab(tab);
+    setGarageOpen(false);
+    setSettingsOpen(false);
+    setStoreOpen(true);
+  }, []);
+
+  const handleOpenGarage = useCallback(() => {
+    setStoreOpen(false);
+    setSettingsOpen(false);
+    setGarageOpen(true);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setStoreOpen(false);
+    setGarageOpen(false);
+    setSettingsOpen(true);
+  }, []);
+
+  const handlePlay = useCallback(() => {
+    setStoreOpen(false);
+    setGarageOpen(false);
+    setSettingsOpen(false);
+    setFinishSummary(null);
+    engineRef.current?.startRace();
+  }, []);
+
+  const handleReturnToMenu = useCallback(() => {
+    setFinishSummary(null);
+    engineRef.current?.returnToMenu();
+  }, []);
+
+  const handlePauseToggle = useCallback(() => {
+    if (!hud) return;
+    engineRef.current?.setPaused(hud.phase === 'racing');
+  }, [hud]);
+
+  const handleCycleCamera = useCallback(() => {
+    engineRef.current?.cycleCamera();
+  }, []);
+
+  const handleTouchInput = useCallback((patch: Partial<ControlInput>) => {
+    engineRef.current?.setTouchInput(patch);
+  }, []);
+
+  const handleLoadingComplete = useCallback(() => {
+    setShowLoading(false);
+  }, []);
+
+  const phase = hud?.phase ?? 'menu';
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-zinc-950">
+      {/* Isolated Full-Viewport WebGL Canvas Container */}
+      <div ref={mountRef} className="absolute inset-0 h-full w-full" />
+
+      {/* Graceful fallback if WebGL context is lost */}
+      {contextLost && (
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-zinc-950/90 p-6 text-center text-white">
+          <div className="max-w-sm rounded-2xl border border-white/15 bg-zinc-900 p-6">
+            <h2 className="font-display text-xl font-bold">Graphics context interrupted</h2>
+            <p className="mt-2 text-sm text-zinc-400">
+              Your browser reset the 3D view. Reload the page to restore the race.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Corner notice for active .glb download or load error (never falls back to a box car) */}
+      {!showLoading && modelStatus.error && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-4 z-40 max-w-xs rounded-xl border border-red-500/40 bg-zinc-950/92 px-3.5 py-2.5 text-left text-xs text-zinc-100 shadow-lg"
+        >
+          <div className="font-semibold text-red-400">{modelStatus.modelName} 3D model failed to load</div>
+          <p className="mt-0.5 text-zinc-400">{modelStatus.error}</p>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.retryModelLoad()}
+            className="mt-2 rounded-md bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-zinc-950 transition-colors hover:bg-amber-300 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {!showLoading && !modelStatus.error && modelStatus.loading && (
+        <div className="pointer-events-none fixed bottom-4 left-4 z-30 rounded-lg border border-white/15 bg-zinc-950/85 px-3 py-1.5 text-[11px] font-medium text-zinc-200 tabular-nums">
+          Loading {modelStatus.modelName} model… {modelStatus.progress}%
+        </div>
+      )}
+
+      {/* Home Front Page over live 3D rotating supercar showroom */}
+      {phase === 'menu' && !garageOpen && (
+        <HomeFrontPage
+          save={save}
+          onOpenSettings={handleOpenSettings}
+          onOpenStore={handleOpenStore}
+          onOpenGarage={handleOpenGarage}
+          onClaimFreeReward={handleClaimFreeReward}
+          onDriveNow={handlePlay}
+        />
+      )}
+
+      {/* Garage Drawer (keeps upper 3D vehicle unobstructed!) */}
+      {phase === 'menu' && garageOpen && (
+        <GarageModal
+          save={save}
+          onClose={() => setGarageOpen(false)}
+          onSelectMode={handleSelectMode}
+          onSelectCar={handleSelectCar}
+          onUnlockCar={handleUnlockCar}
+          onSelectPaint={handleSelectPaint}
+          onSelectTrack={handleSelectTrack}
+          onDriveNow={handlePlay}
+        />
+      )}
+
+      {/* In-Game Store Modal */}
+      {storeOpen && (
+        <StoreModal
+          save={save}
+          initialTab={storeTab}
+          onClose={() => setStoreOpen(false)}
+          onPurchase={handlePurchase}
+          onUpgradeNitro={handleUpgradeNitro}
+          onWatchAd={handleWatchAd}
+        />
+      )}
+
+      {/* Settings Modal */}
+      {settingsOpen && (
+        <SettingsModal
+          save={save}
+          onToggleMute={handleToggleMute}
+          onResetProgress={handleResetProgress}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {/* Live Racing HUD */}
+      {hud && (phase === 'countdown' || phase === 'racing' || phase === 'paused') && (
+        <Hud
+          hud={hud}
+          isTouch={isTouch}
+          onPauseToggle={handlePauseToggle}
+          onCycleCamera={handleCycleCamera}
+          onToggleMute={handleToggleMute}
+          onRestart={handlePlay}
+          onMenu={handleReturnToMenu}
+          onTouchInput={handleTouchInput}
+        />
+      )}
+
+      {/* Finish Overlay */}
+      {phase === 'finished' && finishSummary && (
+        <FinishModal
+          summary={finishSummary}
+          adFree={save.adFree}
+          onRaceAgain={handlePlay}
+          onReturnToGarage={handleReturnToMenu}
+        />
+      )}
+
+      {/* Angled-Frame Loading Screen */}
+      {showLoading && (
+        <LoadingScreen
+          ready={engineReady}
+          onComplete={handleLoadingComplete}
+        />
+      )}
+    </div>
+  );
+}

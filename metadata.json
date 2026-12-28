@@ -1,0 +1,6 @@
+{
+  "name": "Apex Run",
+  "description": "High-speed 3D supercar racing game with Grand Circuit and Endless Highway modes, custom paint finishes, procedural V10 audio, and ready-to-wire ad slots.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
