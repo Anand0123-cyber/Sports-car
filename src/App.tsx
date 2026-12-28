@@ -3,13 +3,17 @@ import { ApexGameEngine } from './game/engine';
 import { DEFAULT_SAVE, loadSave, writeSave } from './game/storage';
 import {
   CAR_SPECS,
+  CarCustomization,
   CarId,
+  CarUpgrades,
   ControlInput,
   FinishSummary,
   GameMode,
+  GarageCameraPreset,
   HudSnapshot,
   SaveData,
   TrackId,
+  UPGRADE_COSTS,
 } from './game/types';
 import { HomeFrontPage } from './components/HomeFrontPage';
 import { GarageModal } from './components/GarageModal';
@@ -154,6 +158,8 @@ export default function App() {
           paintId: initial.selectedPaint,
           mode: initial.selectedMode,
           muted: initial.muted,
+          customization: initial.customization,
+          upgrades: initial.upgrades,
         }
       );
 
@@ -284,6 +290,8 @@ export default function App() {
   const handleResetProgress = useCallback(() => {
     persistSave(() => ({ ...DEFAULT_SAVE }));
     engineRef.current?.setNitroLevel(DEFAULT_SAVE.nitroLevel);
+    engineRef.current?.setCustomization(DEFAULT_SAVE.customization);
+    engineRef.current?.setUpgrades(DEFAULT_SAVE.upgrades);
     engineRef.current?.setSelection({
       trackId: DEFAULT_SAVE.selectedTrack,
       carId: DEFAULT_SAVE.selectedCar,
@@ -295,6 +303,7 @@ export default function App() {
   const handleOpenStore = useCallback((tab: StoreTab) => {
     setStoreTab(tab);
     setGarageOpen(false);
+    engineRef.current?.setGarageOpen(false);
     setSettingsOpen(false);
     setStoreOpen(true);
   }, []);
@@ -303,17 +312,55 @@ export default function App() {
     setStoreOpen(false);
     setSettingsOpen(false);
     setGarageOpen(true);
+    engineRef.current?.setGarageOpen(true);
+  }, []);
+
+  const handleCloseGarage = useCallback(() => {
+    setGarageOpen(false);
+    engineRef.current?.setGarageOpen(false);
+  }, []);
+
+  const handleUpdateCustomization = useCallback(
+    (patch: Partial<CarCustomization>) => {
+      persistSave((s) => {
+        const nextCustom = { ...s.customization, ...patch };
+        engineRef.current?.setCustomization(nextCustom);
+        return { ...s, customization: nextCustom };
+      });
+    },
+    [persistSave]
+  );
+
+  const handlePurchaseUpgrade = useCallback(
+    (stat: keyof CarUpgrades) => {
+      persistSave((s) => {
+        const level = s.upgrades[stat];
+        if (level >= 5) return s;
+        const cost = UPGRADE_COSTS[level];
+        if (s.credits < cost) return s;
+        const nextUpgrades = { ...s.upgrades, [stat]: level + 1 };
+        engineRef.current?.setUpgrades(nextUpgrades);
+        return { ...s, credits: s.credits - cost, upgrades: nextUpgrades };
+      });
+    },
+    [persistSave]
+  );
+
+  const handleGarageCameraPreset = useCallback((preset: GarageCameraPreset) => {
+    engineRef.current?.setGarageCameraPreset(preset);
   }, []);
 
   const handleOpenSettings = useCallback(() => {
     setStoreOpen(false);
     setGarageOpen(false);
+    engineRef.current?.setGarageOpen(false);
     setSettingsOpen(true);
   }, []);
 
   const handlePlay = useCallback(() => {
     setStoreOpen(false);
     setGarageOpen(false);
+    engineRef.current?.setGarageOpen(false);
     setSettingsOpen(false);
     setFinishSummary(null);
     engineRef.current?.startRace();
@@ -404,12 +451,16 @@ export default function App() {
       {phase === 'menu' && garageOpen && (
         <GarageModal
           save={save}
-          onClose={() => setGarageOpen(false)}
+          onClose={handleCloseGarage}
           onSelectMode={handleSelectMode}
           onSelectCar={handleSelectCar}
           onUnlockCar={handleUnlockCar}
           onSelectPaint={handleSelectPaint}
           onSelectTrack={handleSelectTrack}
+          onUpdateCustomization={handleUpdateCustomization}
+          onPurchaseUpgrade={handlePurchaseUpgrade}
+          onCameraPreset={handleGarageCameraPreset}
+          onWatchAdCoins={handleClaimFreeReward}
           onDriveNow={handlePlay}
         />
       )}

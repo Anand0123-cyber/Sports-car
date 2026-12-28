@@ -60,13 +60,97 @@ export interface TrackSpec {
   isNight: boolean;
 }
 
+export type PaintFinish = 'glossy' | 'matte' | 'chrome';
+export type DecalId = 'none' | 'stripes' | 'flames' | 'carbon_hood' | 'sponsor' | 'number';
+export type RimFinishId = 'chrome' | 'matte_black' | 'bronze' | 'gold';
+export type GarageCameraPreset = 'overview' | 'front' | 'side' | 'wheels' | 'rear';
+
+export interface CarCustomization {
+  paintFinish: PaintFinish;
+  decal: DecalId;
+  racingNumber: string;
+  rimFinish: RimFinishId;
+  underglowEnabled: boolean;
+  underglowColor: string;
+  spoilerEnabled: boolean;
+  roofScoopEnabled: boolean;
+}
+
+export interface CarUpgrades {
+  speed: number; // 1..5
+  accel: number; // 1..5
+  handling: number; // 1..5
+  nitro: number; // 1..5
+}
+
+export const PAINT_FINISHES: Record<
+  PaintFinish,
+  { label: string; metalness: number; roughness: number; clearcoat: number; envMapIntensity: number }
+> = {
+  glossy: { label: 'Glossy', metalness: 0.9, roughness: 0.15, clearcoat: 1.0, envMapIntensity: 0.6 },
+  matte: { label: 'Matte', metalness: 0.2, roughness: 0.75, clearcoat: 0.0, envMapIntensity: 0.35 },
+  chrome: { label: 'Chrome', metalness: 1.0, roughness: 0.05, clearcoat: 1.0, envMapIntensity: 1.05 },
+};
+
+export const RIM_FINISHES: Array<{
+  id: RimFinishId;
+  label: string;
+  hex: string;
+  metalness: number;
+  roughness: number;
+}> = [
+  { id: 'chrome', label: 'Chrome', hex: '#e5e7eb', metalness: 1.0, roughness: 0.12 },
+  { id: 'matte_black', label: 'Matte Black', hex: '#18181b', metalness: 0.25, roughness: 0.72 },
+  { id: 'bronze', label: 'Bronze', hex: '#92400e', metalness: 0.85, roughness: 0.26 },
+  { id: 'gold', label: 'Gold', hex: '#eab308', metalness: 0.92, roughness: 0.18 },
+];
+
+export const UNDERGLOW_COLORS: Array<{ id: string; label: string; hex: string }> = [
+  { id: 'cyan', label: 'Cyan', hex: '#22d3ee' },
+  { id: 'blue', label: 'Electric Blue', hex: '#3b82f6' },
+  { id: 'red', label: 'Crimson', hex: '#ef4444' },
+  { id: 'green', label: 'Neon Green', hex: '#22c55e' },
+  { id: 'purple', label: 'Ultraviolet', hex: '#a855f7' },
+  { id: 'amber', label: 'Amber', hex: '#f59e0b' },
+];
+
+export const DECAL_OPTIONS: Array<{ id: DecalId; label: string; desc: string }> = [
+  { id: 'none', label: 'Clean', desc: 'Solid paint' },
+  { id: 'stripes', label: 'Stripes', desc: 'Twin racing lines' },
+  { id: 'flames', label: 'Flames', desc: 'Aggressive side glow' },
+  { id: 'carbon_hood', label: 'Carbon', desc: 'Woven carbon panel' },
+  { id: 'sponsor', label: 'Sponsors', desc: 'Pro GT badges' },
+  { id: 'number', label: 'Number', desc: 'Custom roundel' },
+];
+
+export const UPGRADE_COSTS = [0, 350, 750, 1300, 2100]; // index = current level (1..4 -> cost for next star)
+
+export const DEFAULT_CUSTOMIZATION: CarCustomization = {
+  paintFinish: 'glossy',
+  decal: 'none',
+  racingNumber: '07',
+  rimFinish: 'chrome',
+  underglowEnabled: false,
+  underglowColor: '#22d3ee',
+  spoilerEnabled: false,
+  roofScoopEnabled: false,
+};
+
+export const DEFAULT_UPGRADES: CarUpgrades = {
+  speed: 1,
+  accel: 1,
+  handling: 1,
+  nitro: 1,
+};
+
 export const PAINT_SWATCHES: PaintSwatch[] = [
-  { id: 'corsa', label: 'Corsa Red', hex: '#d92626', metalness: 0.55, roughness: 0.24, clearcoat: 1.0 },
-  { id: 'alpine', label: 'Pearl White', hex: '#eaeef2', metalness: 0.25, roughness: 0.22, clearcoat: 1.0 },
-  { id: 'solar', label: 'Solar Amber', hex: '#f59e0b', metalness: 0.65, roughness: 0.22, clearcoat: 1.0 },
-  { id: 'cobalt', label: 'Bugatti Blue', hex: '#1e40af', metalness: 0.85, roughness: 0.22, clearcoat: 1.0 },
-  { id: 'emerald', label: 'British Green', hex: '#0f766e', metalness: 0.68, roughness: 0.24, clearcoat: 1.0 },
-  { id: 'obsidian', label: 'Obsidian', hex: '#18181b', metalness: 0.85, roughness: 0.2, clearcoat: 1.0 },
+  { id: 'metallic_red', label: 'Metallic Red', hex: '#dc2626', metalness: 0.9, roughness: 0.15, clearcoat: 1.0 },
+  { id: 'midnight_black', label: 'Midnight Black', hex: '#111318', metalness: 0.9, roughness: 0.15, clearcoat: 1.0 },
+  { id: 'pearl_white', label: 'Pearl White', hex: '#e5e7eb', metalness: 0.35, roughness: 0.22, clearcoat: 1.0 },
+  { id: 'cobalt', label: 'Electric Blue', hex: '#1e40af', metalness: 0.85, roughness: 0.22, clearcoat: 1.0 },
+  { id: 'neon_green', label: 'Neon Green', hex: '#22c55e', metalness: 0.85, roughness: 0.18, clearcoat: 1.0 },
+  { id: 'matte_gold', label: 'Matte Gold', hex: '#ca8a04', metalness: 0.65, roughness: 0.45, clearcoat: 0.25 },
+  { id: 'carbon_grey', label: 'Carbon Grey', hex: '#374151', metalness: 0.82, roughness: 0.24, clearcoat: 1.0 },
 ];
 
 export const CAR_SPECS: CarSpec[] = [
@@ -269,6 +353,8 @@ export interface SaveData {
   bestTimesMs: Partial<Record<TrackId, number>>;
   bestHighwayScore: number;
   wins: number;
+  customization: CarCustomization;
+  upgrades: CarUpgrades;
 }
 
 export interface ControlInput {

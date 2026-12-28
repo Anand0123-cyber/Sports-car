@@ -1,13 +1,19 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   CAR_SPECS,
   CameraMode,
+  CarCustomization,
   CarId,
+  CarUpgrades,
   ControlInput,
+  DEFAULT_CUSTOMIZATION,
+  DEFAULT_UPGRADES,
   FinishSummary,
   GameMode,
   GamePhase,
+  GarageCameraPreset,
   HudSnapshot,
   MinimapDot,
   PAINT_SWATCHES,
@@ -15,7 +21,7 @@ import {
   TrackId,
 } from './types';
 import {
-  applyPaintToRig,
+  applyCustomizationToRig,
   attachCarModelToRig,
   createEmptyCarRig,
   getPlayerModelKind,
@@ -187,6 +193,12 @@ export class ApexGameEngine {
   private menuDragging = false;
   private menuOrbitVel = 0;
   private menuAutoResumeDelay = 0;
+  private garageOpen = false;
+  private orbitControls: OrbitControls;
+  private garagePresetGoal: THREE.Vector3 | null = null;
+  private garageTargetGoal: THREE.Vector3 | null = null;
+  private customization: CarCustomization = { ...DEFAULT_CUSTOMIZATION };
+  private upgrades: CarUpgrades = { ...DEFAULT_UPGRADES };
   private calloutText: string | null = null;
   private calloutTimer = 0;
   private calloutKey = 0;
@@ -218,6 +230,8 @@ export class ApexGameEngine {
     paintId: string;
     mode: GameMode;
     muted: boolean;
+    customization?: CarCustomization;
+    upgrades?: CarUpgrades;
   }) {
     this.container = container;
     this.callbacks = callbacks;
@@ -225,6 +239,8 @@ export class ApexGameEngine {
     this.carId = initial.carId;
     this.paintId = initial.paintId;
     this.mode = initial.mode;
+    if (initial.customization) this.customization = { ...initial.customization };
+    if (initial.upgrades) this.upgrades = { ...initial.upgrades };
     this.audio.setMuted(initial.muted);
 
     // Software WebGL detection per Three.js skill directive
@@ -284,6 +300,23 @@ export class ApexGameEngine {
       1100
     );
     this.camera = camera;
+
+    // Smooth 360° OrbitControls enabled during Garage customization mode
+    const orbitControls = new OrbitControls(camera, renderer.domElement);
+    orbitControls.enableDamping = true;
+    orbitControls.dampingFactor = 0.08;
+    orbitControls.enablePan = false;
+    orbitControls.minDistance = 4.1;
+    orbitControls.maxDistance = 10.5;
+    orbitControls.maxPolarAngle = Math.PI * 0.485;
+    orbitControls.minPolarAngle = Math.PI * 0.12;
+    orbitControls.enabled = false;
+    orbitControls.addEventListener('start', () => {
+      // Cancel preset ease as soon as player manually grabs the car
+      this.garagePresetGoal = null;
+      this.garageTargetGoal = null;
+    });
+    this.orbitControls = orbitControls;
 
     // Three-point lighting rig (warm key, cool hemisphere fill, crisp rim)
     const keyLight = new THREE.DirectionalLight(0xfff4dc, 1.4);
@@ -525,9 +558,10 @@ export class ApexGameEngine {
         if (this.disposed || token !== this.modelLoadToken || !this.playerRig) return;
         attachCarModelToRig(this.playerRig, kind, template, {
           castShadows: !this.isSoftwareGl,
-          applyCustomPaint: this.customPaintApplied,
+          applyCustomPaint: true,
           targetWidth: this.getTargetPlayerWidth(),
         });
+        applyCustomizationToRig(this.playerRig, this.getPaintSwatch(), this.customization);
         this.callbacks.onModelStatus?.({ loading: false, progress: 100, error: null, modelName });
       })
       .catch((err) => {
@@ -738,12 +772,12 @@ export class ApexGameEngine {
       const nextKind = getPlayerModelKind(this.carId);
       if (this.playerRig.attachedKind !== nextKind) {
         this.attachPlayerModel();
-      } else if (paintChanged || this.customPaintApplied) {
-        applyPaintToRig(this.playerRig, this.getPaintSwatch());
+      } else {
+        applyCustomizationToRig(this.playerRig, this.getPaintSwatch(), this.customization);
       }
     } else if (paintChanged && this.playerRig) {
       this.customPaintApplied = true;
-      applyPaintToRig(this.playerRig, this.getPaintSwatch());
+      applyCustomizationToRig(this.playerRig, this.getPaintSwatch(), this.customization);
     }
 
     if (modeChanged && this.phase === 'menu') {
@@ -752,8 +786,64 @@ export class ApexGameEngine {
     this.emitHud();
   }
 
+  public setCustomization(custom: CarCustomization): void {
+    this.customization = { ...custom };
+    this.customPaintApplied = true;
+    if (this.playerRig && this.playerRig.modelLoaded) {
+      applyCustomizationToRig(this.playerRig, this.getPaintSwatch(), this.customization);
+    }
+  }
+
+  public setUpgrades(upgrades: CarUpgrades): void {
+    this.upgrades = { ...upgrades };
+  }
+
+  public setGarageOpen(open: boolean): void {
+    this.garageOpen = open;
+    this.orbitControls.enabled = open && this.phase === 'menu';
+    if (open && this.playerRig) {
+      const p = this.playerRig.root.position;
+      this.orbitControls.target.set(p.x, p.y + 0.85, p.z);
+      this.setGarageCameraPreset('overview');
+    } else {
+      this.garagePresetGoal = null;
+      this.garageTargetGoal = null;
+    }
+  }
+
+  public setGarageCameraPreset(preset: GarageCameraPreset): void {
+    if (!this.playerRig) return;
+    const p = this.playerRig.root.position;
+    const q = this.playerRig.root.quaternion;
+    const localOffset = new THREE.Vector3(4.5, 1.85, 4.6);
+    const lookOffset = new THREE.Vector3(0, 0.82, 0);
+
+    if (preset === 'front') {
+      localOffset.set(0, 1.35, -5.2);
+      lookOffset.set(0, 0.72, -0.4);
+    } else if (preset === 'side') {
+      localOffset.set(6.2, 1.5, 0.15);
+      lookOffset.set(0, 0.78, 0);
+    } else if (preset === 'wheels') {
+      localOffset.set(4.1, 0.78, -1.65);
+      lookOffset.set(0.65, 0.42, -1.15);
+    } else if (preset === 'rear') {
+      localOffset.set(0, 1.48, 5.5);
+      lookOffset.set(0, 0.75, 0.4);
+    }
+
+    localOffset.applyQuaternion(q);
+    lookOffset.applyQuaternion(q);
+    this.garagePresetGoal = new THREE.Vector3().copy(p).add(localOffset);
+    this.garageTargetGoal = new THREE.Vector3().copy(p).add(lookOffset);
+  }
+
   public startRace(): void {
     this.audio.unlock();
+    this.garageOpen = false;
+    this.orbitControls.enabled = false;
+    this.garagePresetGoal = null;
+    this.garageTargetGoal = null;
     this.phase = 'countdown';
     if (this.playerRig) {
       setRigTargetWidth(this.playerRig, this.getTargetPlayerWidth());
@@ -986,6 +1076,25 @@ export class ApexGameEngine {
     }
 
     if (this.phase === 'menu') {
+      if (this.garageOpen) {
+        // Garage OrbitControls with smooth camera preset easing
+        if (this.garagePresetGoal && this.garageTargetGoal) {
+          this.camera.position.lerp(this.garagePresetGoal, Math.min(1, dt * 6));
+          this.orbitControls.target.lerp(this.garageTargetGoal, Math.min(1, dt * 6));
+          if (this.camera.position.distanceTo(this.garagePresetGoal) < 0.05) {
+            this.garagePresetGoal = null;
+            this.garageTargetGoal = null;
+          }
+        }
+        this.orbitControls.update();
+        _camCurrentPos.copy(this.camera.position);
+        _camCurrentLook.copy(this.orbitControls.target);
+        this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 48, 5, dt);
+        this.camera.updateProjectionMatrix();
+        this.updateShadowTarget();
+        return;
+      }
+
       // Interactive showroom orbit: supports touch/mouse horizontal drag with smooth inertia
       if (!this.menuDragging) {
         if (Math.abs(this.menuOrbitVel) > 0.005) {
@@ -1061,27 +1170,36 @@ export class ApexGameEngine {
     // Smooth steering response
     this.playerSteer = THREE.MathUtils.damp(this.playerSteer, steerInput, 9.5, dt);
 
-    // Nitro logic (scaled by nitroLevel 1..3 upgrade!)
+    // Performance upgrade multipliers (1..5 stars saved in localStorage)
+    const speedMult = 1 + (this.upgrades.speed - 1) * 0.045;
+    const accelMult = 1 + (this.upgrades.accel - 1) * 0.07;
+    const handleMult = 1 + (this.upgrades.handling - 1) * 0.065;
+    const nitroStar = this.upgrades.nitro - 1;
+
+    // Nitro logic (scaled by nitroLevel store boost + 1..5 star Garage upgrade!)
     const canNitro = this.input.nitro && this.playerNitro > 0.04 && this.playerSpeedKmh > 60;
     this.playerNitroActive = canNitro || this.boostPadTimer > 0;
-    const burnRate = 0.28 - (this.nitroLevel - 1) * 0.055;
+    const burnRate = Math.max(0.1, 0.28 - (this.nitroLevel - 1) * 0.04 - nitroStar * 0.025);
     if (canNitro) {
       this.playerNitro = Math.max(0, this.playerNitro - dt * burnRate);
     } else if (!this.playerDrifting) {
-      this.playerNitro = Math.min(1, this.playerNitro + dt * 0.04);
+      this.playerNitro = Math.min(1, this.playerNitro + dt * (0.04 + nitroStar * 0.01));
     }
 
     // Longitudinal speed curve
-    const nitroBonus = 1.2 + (this.nitroLevel - 1) * 0.075;
-    const topSpeed = carSpec.topSpeedKmh * (this.playerNitroActive ? nitroBonus * (carSpec.nitroPower * 0.92 + 0.08) : 1.0);
+    const nitroBonus = 1.2 + (this.nitroLevel - 1) * 0.06 + nitroStar * 0.045;
+    const topSpeed =
+      carSpec.topSpeedKmh *
+      speedMult *
+      (this.playerNitroActive ? nitroBonus * (carSpec.nitroPower * 0.92 + 0.08) : 1.0);
     const wantsGas = this.input.throttle || this.boostPadTimer > 0 || (this.mode === 'highway' && !this.input.brake);
     if (this.playerNitroActive) {
-      this.playerSpeedKmh += (165 * carSpec.acceleration + (topSpeed - this.playerSpeedKmh) * 0.95) * dt;
+      this.playerSpeedKmh += (165 * carSpec.acceleration * accelMult + (topSpeed - this.playerSpeedKmh) * 0.95) * dt;
     } else if (this.input.brake && this.playerSpeedKmh > 20) {
       this.playerSpeedKmh -= 165 * dt;
     } else if (wantsGas) {
       const accelCurve = (1 - Math.pow(this.playerSpeedKmh / Math.max(topSpeed, 1), 1.65));
-      this.playerSpeedKmh += Math.max(14, 118 * carSpec.acceleration * accelCurve) * dt;
+      this.playerSpeedKmh += Math.max(14, 118 * carSpec.acceleration * accelMult * accelCurve) * dt;
     } else {
       // Natural engine braking & drag
       this.playerSpeedKmh -= (24 + this.playerSpeedKmh * 0.14) * dt;
@@ -1108,7 +1226,7 @@ export class ApexGameEngine {
 
     // Lateral velocity & track boundary guardrails
     const speedFactor = THREE.MathUtils.clamp(this.playerSpeedKmh / 140, 0.2, 1.35);
-    const maxLatVel = (10.5 + (wantsDrift ? 3.5 : 0)) * carSpec.handling;
+    const maxLatVel = (10.5 + (wantsDrift ? 3.5 : 0)) * carSpec.handling * handleMult;
     const desiredLatVel = this.playerSteer * maxLatVel * speedFactor;
     this.playerLateralVel = THREE.MathUtils.damp(this.playerLateralVel, desiredLatVel, wantsDrift ? 5.2 : 8.5, dt);
     this.playerLateral += this.playerLateralVel * dt;
@@ -1570,6 +1688,7 @@ export class ApexGameEngine {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
     this.audio.dispose();
+    this.orbitControls.dispose();
     this.clearRivals();
     if (this.track) this.track.dispose();
     if (this.playerRig) this.playerRig.dispose();

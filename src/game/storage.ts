@@ -1,9 +1,20 @@
-import { CarId, SaveData, TrackId } from './types';
+import {
+  CarCustomization,
+  CarId,
+  CarUpgrades,
+  DecalId,
+  DEFAULT_CUSTOMIZATION,
+  DEFAULT_UPGRADES,
+  PaintFinish,
+  RimFinishId,
+  SaveData,
+  TrackId,
+} from './types';
 
 const STORAGE_KEY = 'apex_run_save_v1';
 
 export const DEFAULT_SAVE: SaveData = {
-  credits: 0,
+  credits: 1200,
   wrenches: 0,
   diamonds: 0,
   xp: 0,
@@ -21,22 +32,60 @@ export const DEFAULT_SAVE: SaveData = {
   bestTimesMs: {},
   bestHighwayScore: 0,
   wins: 0,
+  customization: { ...DEFAULT_CUSTOMIZATION },
+  upgrades: { ...DEFAULT_UPGRADES },
 };
 
 const safeInt = (val: unknown, fallback: number, min = 0): number =>
   typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.floor(val)) : fallback;
 
+const clampStar = (val: unknown): number => Math.min(5, safeInt(val, 1, 1));
+
 export function loadSave(): SaveData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SAVE };
+    if (!raw) return { ...DEFAULT_SAVE, customization: { ...DEFAULT_CUSTOMIZATION }, upgrades: { ...DEFAULT_UPGRADES } };
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const unlockedCars: CarId[] = Array.isArray(parsed.unlockedCars)
       ? Array.from(new Set<CarId>(['veloce', 'stratos', ...parsed.unlockedCars]))
       : ['veloce', 'stratos'];
 
+    const cRaw = (parsed.customization ?? {}) as Partial<CarCustomization>;
+    const customization: CarCustomization = {
+      paintFinish: (['glossy', 'matte', 'chrome'] as PaintFinish[]).includes(cRaw.paintFinish as PaintFinish)
+        ? (cRaw.paintFinish as PaintFinish)
+        : DEFAULT_CUSTOMIZATION.paintFinish,
+      decal: (['none', 'stripes', 'flames', 'carbon_hood', 'sponsor', 'number'] as DecalId[]).includes(
+        cRaw.decal as DecalId
+      )
+        ? (cRaw.decal as DecalId)
+        : DEFAULT_CUSTOMIZATION.decal,
+      racingNumber:
+        typeof cRaw.racingNumber === 'string' && cRaw.racingNumber.trim().length > 0
+          ? cRaw.racingNumber.trim().slice(0, 2)
+          : DEFAULT_CUSTOMIZATION.racingNumber,
+      rimFinish: (['chrome', 'matte_black', 'bronze', 'gold'] as RimFinishId[]).includes(cRaw.rimFinish as RimFinishId)
+        ? (cRaw.rimFinish as RimFinishId)
+        : DEFAULT_CUSTOMIZATION.rimFinish,
+      underglowEnabled: Boolean(cRaw.underglowEnabled),
+      underglowColor:
+        typeof cRaw.underglowColor === 'string' && /^#[0-9a-f]{6}$/i.test(cRaw.underglowColor)
+          ? cRaw.underglowColor
+          : DEFAULT_CUSTOMIZATION.underglowColor,
+      spoilerEnabled: Boolean(cRaw.spoilerEnabled),
+      roofScoopEnabled: Boolean(cRaw.roofScoopEnabled),
+    };
+
+    const uRaw = (parsed.upgrades ?? {}) as Partial<CarUpgrades>;
+    const upgrades: CarUpgrades = {
+      speed: clampStar(uRaw.speed),
+      accel: clampStar(uRaw.accel),
+      handling: clampStar(uRaw.handling),
+      nitro: clampStar(uRaw.nitro),
+    };
+
     return {
-      credits: safeInt(parsed.credits, 0),
+      credits: safeInt(parsed.credits, 1200),
       wrenches: safeInt(parsed.wrenches, 0),
       diamonds: safeInt(parsed.diamonds, 0),
       xp: safeInt(parsed.xp, 0),
@@ -47,7 +96,7 @@ export function loadSave(): SaveData {
       lastRewardAt: safeInt(parsed.lastRewardAt, 0),
       unlockedCars,
       selectedCar: parsed.selectedCar && unlockedCars.includes(parsed.selectedCar) ? parsed.selectedCar : 'veloce',
-      selectedPaint: typeof parsed.selectedPaint === 'string' ? parsed.selectedPaint : 'corsa',
+      selectedPaint: typeof parsed.selectedPaint === 'string' ? parsed.selectedPaint : 'cobalt',
       selectedTrack: (['amalfi', 'alpine', 'tokyo'] as TrackId[]).includes(parsed.selectedTrack as TrackId)
         ? (parsed.selectedTrack as TrackId)
         : 'amalfi',
@@ -56,9 +105,11 @@ export function loadSave(): SaveData {
       bestTimesMs: parsed.bestTimesMs && typeof parsed.bestTimesMs === 'object' ? { ...parsed.bestTimesMs } : {},
       bestHighwayScore: safeInt(parsed.bestHighwayScore, 0),
       wins: safeInt(parsed.wins, 0),
+      customization,
+      upgrades,
     };
   } catch {
-    return { ...DEFAULT_SAVE };
+    return { ...DEFAULT_SAVE, customization: { ...DEFAULT_CUSTOMIZATION }, upgrades: { ...DEFAULT_UPGRADES } };
   }
 }
 

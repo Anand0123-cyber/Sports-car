@@ -1,7 +1,20 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { CarId, PaintSwatch } from './types';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import {
+  CarCustomization,
+  CarId,
+  PAINT_FINISHES,
+  PaintSwatch,
+  RIM_FINISHES,
+} from './types';
+import {
+  createBadgeDecalTexture,
+  createLiveryTextures,
+  createUnderglowTexture,
+  LiveryTextures,
+} from './livery';
 
 export type PlayerModelKind = 'bugatti' | 'ferrari';
 
@@ -53,11 +66,21 @@ export interface SupercarRig {
   root: THREE.Group;
   bodyPaintMat: THREE.MeshPhysicalMaterial;
   paintMaterials: Array<THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>;
+  rimMaterials: THREE.MeshStandardMaterial[];
   tailLightMat: THREE.MeshStandardMaterial;
   wheels: THREE.Object3D[];
   frontSteerPivots: THREE.Group[];
   nitroFlames: THREE.Mesh[];
   headlightBeams: THREE.SpotLight[];
+  underglowPlane: THREE.Mesh | null;
+  underglowLight: THREE.PointLight | null;
+  spoilerGroup: THREE.Group | null;
+  roofScoopGroup: THREE.Group | null;
+  primaryBodyMesh: THREE.Mesh | null;
+  decalGroup: THREE.Group;
+  carLocalBounds: THREE.Box3;
+  activeLivery: LiveryTextures | null;
+  activeBadgeTex: THREE.CanvasTexture | null;
   chassis: THREE.Group;
   shadowPlane: THREE.Mesh;
   modelLoaded: boolean;
@@ -301,48 +324,292 @@ export function createEmptyCarRig(
   shadowPlane.position.y = 0.025;
   root.add(shadowPlane);
 
-  return {
+  // Neon underglow emissive ground plane + subtle PointLight for player cars
+  let underglowPlane: THREE.Mesh | null = null;
+  let underglowLight: THREE.PointLight | null = null;
+  if (!isOpponent) {
+    const glowTex = createUnderglowTexture();
+    disposables.push(glowTex);
+    const glowGeo = trackGeo(new THREE.PlaneGeometry(3.4, 6.1));
+    glowGeo.rotateX(-Math.PI / 2);
+    const glowMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: glowTex,
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    underglowPlane = new THREE.Mesh(glowGeo, glowMat);
+    underglowPlane.position.y = 0.038;
+    underglowPlane.visible = false;
+    root.add(underglowPlane);
+
+    underglowLight = new THREE.PointLight(0x22d3ee, 2.2, 7.5);
+    underglowLight.position.set(0, 0.32, 0);
+    underglowLight.visible = false;
+    root.add(underglowLight);
+  }
+
+  const decalGroup = new THREE.Group();
+  decalGroup.name = 'custom_decal_group';
+  chassis.add(decalGroup);
+
+  const rig: SupercarRig = {
     root,
     bodyPaintMat,
     paintMaterials: [bodyPaintMat],
+    rimMaterials: [],
     tailLightMat,
     wheels: [],
     frontSteerPivots: [],
     nitroFlames,
     headlightBeams,
+    underglowPlane,
+    underglowLight,
+    spoilerGroup: null,
+    roofScoopGroup: null,
+    primaryBodyMesh: null,
+    decalGroup,
+    carLocalBounds: new THREE.Box3(),
+    activeLivery: null,
+    activeBadgeTex: null,
     chassis,
     shadowPlane,
     modelLoaded: false,
     attachedKind: null,
     normalizedWidth: RACE_CAR_WIDTH,
     dispose: () => {
+      rig.activeLivery?.dispose();
+      rig.activeBadgeTex?.dispose();
+      clearDecalGroup(rig);
       disposables.forEach((d) => d.dispose());
     },
+  };
+  return rig;
+}
+
+function clearDecalGroup(rig: SupercarRig): void {
+  while (rig.decalGroup.children.length > 0) {
+    const child = rig.decalGroup.children[0];
+    rig.decalGroup.remove(child);
+    if (child instanceof THREE.Mesh) {
+      child.geometry.dispose();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => m.dispose());
+      } else {
+        child.material.dispose();
+      }
+    }
+  }
+}
+
+/**
+ * Builds sleek toggleable Rear Spoiler / GT Wing and Roof Scoop aligned precisely
+ * to the loaded car's bounding-box roof and trunk coordinates.
+ */
+function createVisualModMeshes(
+  bounds: THREE.Box3,
+  centerOffset: THREE.Vector3
+): { spoilerGroup: THREE.Group; roofScoopGroup: THREE.Group; dispose: () => void } {
+  const localDisposables: Array<{ dispose: () => void }> = [];
+  const t = <T extends { dispose: () => void }>(x: T): T => {
+    localDisposables.push(x);
+    return x;
+  };
+
+  const size = new THREE.Vector3();
+  bounds.getSize(size);
+  const w = Math.max(size.x, 1.8);
+  const h = Math.max(size.y, 1.0);
+  const maxZ = bounds.max.z - centerOffset.z;
+  const minZ = bounds.min.z - centerOffset.z;
+  const topY = bounds.max.y - centerOffset.y + bounds.getCenter(new THREE.Vector3()).y;
+
+  const carbonMat = t(new THREE.MeshStandardMaterial({ color: 0x111318, metalness: 0.45, roughness: 0.32 }));
+  const aluMat = t(new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.9, roughness: 0.25 }));
+  const inletMat = t(new THREE.MeshBasicMaterial({ color: 0x05070a }));
+
+  // GT Wing / Rear Spoiler positioned cleanly over the rear decklid
+  const spoilerGroup = new THREE.Group();
+  spoilerGroup.name = 'custom_gt_spoiler';
+  const trunkY = h * 0.68;
+  const wingY = Math.min(h * 0.98, trunkY + 0.34);
+  const wingZ = maxZ - 0.36;
+
+  const blade = new THREE.Mesh(t(new THREE.BoxGeometry(w * 0.92, 0.055, 0.38)), carbonMat);
+  blade.position.set(0, wingY, wingZ);
+  blade.rotation.x = 0.12;
+  blade.castShadow = true;
+  spoilerGroup.add(blade);
+
+  const endplateGeo = t(new THREE.BoxGeometry(0.04, 0.26, 0.46));
+  for (const side of [-1, 1]) {
+    const ep = new THREE.Mesh(endplateGeo, carbonMat);
+    ep.position.set(side * (w * 0.46), wingY - 0.02, wingZ);
+    ep.rotation.x = 0.08;
+    ep.castShadow = true;
+    spoilerGroup.add(ep);
+
+    const strut = new THREE.Mesh(t(new THREE.BoxGeometry(0.05, 0.36, 0.18)), aluMat);
+    strut.position.set(side * (w * 0.22), wingY - 0.18, wingZ - 0.04);
+    strut.rotation.x = -0.22;
+    spoilerGroup.add(strut);
+  }
+  spoilerGroup.visible = false;
+
+  // Aerodynamic Roof Scoop mounted flush on the roof centerline
+  const roofScoopGroup = new THREE.Group();
+  roofScoopGroup.name = 'custom_roof_scoop';
+  const roofY = Math.min(topY, h) - 0.02;
+  const roofZ = THREE.MathUtils.lerp(minZ, maxZ, 0.46);
+
+  const scoopBody = new THREE.Mesh(t(new THREE.BoxGeometry(0.38, 0.16, 0.72)), carbonMat);
+  scoopBody.position.set(0, roofY + 0.06, roofZ);
+  scoopBody.castShadow = true;
+  roofScoopGroup.add(scoopBody);
+
+  const scoopCap = new THREE.Mesh(t(new THREE.BoxGeometry(0.34, 0.08, 0.36)), carbonMat);
+  scoopCap.position.set(0, roofY + 0.12, roofZ - 0.18);
+  roofScoopGroup.add(scoopCap);
+
+  const inlet = new THREE.Mesh(t(new THREE.PlaneGeometry(0.28, 0.11)), inletMat);
+  inlet.position.set(0, roofY + 0.075, roofZ - 0.365);
+  inlet.rotation.y = Math.PI;
+  roofScoopGroup.add(inlet);
+  roofScoopGroup.visible = false;
+
+  return {
+    spoilerGroup,
+    roofScoopGroup,
+    dispose: () => localDisposables.forEach((d) => d.dispose()),
   };
 }
 
 /**
- * Updates the active car's paint color while preserving high-gloss metallic reflections.
+ * Applies full Garage customization: paint swatch, Glossy/Matte/Chrome finish,
+ * dynamic HTML5 Canvas livery & DecalGeometry hood/roof badge, rim color,
+ * neon underglow ground glow, GT rear spoiler, and roof scoop.
  */
-export function applyPaintToRig(rig: SupercarRig, paint: PaintSwatch): void {
+export function applyCustomizationToRig(
+  rig: SupercarRig,
+  paint: PaintSwatch,
+  custom: CarCustomization
+): void {
+  const finish = PAINT_FINISHES[custom.paintFinish] ?? PAINT_FINISHES.glossy;
   const color = new THREE.Color(paint.hex);
-  const envIntensity = rig.attachedKind === 'bugatti' ? 0.55 : 1.4;
-  rig.bodyPaintMat.color.copy(color);
-  rig.bodyPaintMat.metalness = rig.attachedKind === 'bugatti' ? 0.85 : 0.9;
-  rig.bodyPaintMat.roughness = 0.22;
-  rig.bodyPaintMat.clearcoat = 1.0;
-  rig.bodyPaintMat.envMapIntensity = envIntensity;
 
-  for (const mat of rig.paintMaterials) {
-    mat.color.copy(color);
-    if ('metalness' in mat && rig.attachedKind === 'bugatti') {
-      mat.metalness = 0.85;
+  // Dispose previous dynamic livery textures cleanly
+  rig.activeLivery?.dispose();
+  rig.activeLivery = null;
+  rig.activeBadgeTex?.dispose();
+  rig.activeBadgeTex = null;
+  clearDecalGroup(rig);
+
+  const livery = createLiveryTextures(custom.decal, paint.hex, custom.racingNumber);
+  rig.activeLivery = livery;
+
+  const updateMat = (mat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial, isBodyMain: boolean) => {
+    mat.color.copy(livery ? new THREE.Color(0xffffff) : color);
+    mat.map = livery ? livery.map : null;
+    mat.roughnessMap = livery?.roughnessMap ?? null;
+    mat.metalness = finish.metalness;
+    mat.roughness = finish.roughness;
+    mat.envMapIntensity =
+      rig.attachedKind === 'bugatti'
+        ? finish.envMapIntensity
+        : Math.max(finish.envMapIntensity, custom.paintFinish === 'matte' ? 0.45 : 1.15);
+    if (mat instanceof THREE.MeshPhysicalMaterial) {
+      mat.clearcoat = finish.clearcoat;
+      mat.clearcoatRoughness = custom.paintFinish === 'chrome' ? 0.03 : 0.08;
     }
-    if ('roughness' in mat) {
-      mat.roughness = 0.22;
+    if (isBodyMain) {
+      mat.needsUpdate = true;
     }
-    mat.envMapIntensity = envIntensity;
     mat.needsUpdate = true;
+  };
+
+  updateMat(rig.bodyPaintMat, true);
+  for (const mat of rig.paintMaterials) {
+    if (mat !== rig.bodyPaintMat) updateMat(mat, false);
+  }
+
+  // Rim color finish selector
+  const rimCfg = RIM_FINISHES.find((r) => r.id === custom.rimFinish) ?? RIM_FINISHES[0];
+  for (const rm of rig.rimMaterials) {
+    rm.color.set(rimCfg.hex);
+    rm.metalness = rimCfg.metalness;
+    rm.roughness = rimCfg.roughness;
+    rm.envMapIntensity = custom.rimFinish === 'matte_black' ? 0.35 : 1.1;
+    rm.needsUpdate = true;
+  }
+
+  // Neon underglow toggle + color
+  if (rig.underglowPlane) {
+    rig.underglowPlane.visible = custom.underglowEnabled;
+    (rig.underglowPlane.material as THREE.MeshBasicMaterial).color.set(custom.underglowColor);
+  }
+  if (rig.underglowLight) {
+    rig.underglowLight.visible = custom.underglowEnabled;
+    rig.underglowLight.color.set(custom.underglowColor);
+  }
+
+  // Visual aero mods (GT wing + roof scoop)
+  if (rig.spoilerGroup) rig.spoilerGroup.visible = custom.spoilerEnabled;
+  if (rig.roofScoopGroup) rig.roofScoopGroup.visible = custom.roofScoopEnabled;
+
+  // Project crisp DecalGeometry sticker onto the car hood/roof when selected
+  if (custom.decal !== 'none' && rig.primaryBodyMesh) {
+    const badgeTex = createBadgeDecalTexture(custom.decal, custom.racingNumber);
+    if (badgeTex) {
+      rig.activeBadgeTex = badgeTex;
+      try {
+        rig.root.updateMatrixWorld(true);
+        const bodyWorldBox = new THREE.Box3().setFromObject(rig.primaryBodyMesh);
+        const bodySize = new THREE.Vector3();
+        const bodyCenter = new THREE.Vector3();
+        bodyWorldBox.getSize(bodySize);
+        bodyWorldBox.getCenter(bodyCenter);
+
+        const pos = new THREE.Vector3(
+          bodyCenter.x,
+          bodyWorldBox.max.y - 0.14,
+          custom.decal === 'number' ? bodyCenter.z : bodyWorldBox.min.z + bodySize.z * 0.28
+        );
+        const orient = new THREE.Euler(-Math.PI / 2, 0, 0);
+        const decalSize =
+          custom.decal === 'stripes' || custom.decal === 'carbon_hood'
+            ? new THREE.Vector3(bodySize.x * 0.62, bodySize.z * 0.88, 1.4)
+            : new THREE.Vector3(bodySize.x * 0.48, bodySize.x * 0.48, 1.2);
+
+        const decalGeo = new DecalGeometry(rig.primaryBodyMesh, pos, orient, decalSize);
+        if (decalGeo.attributes.position && decalGeo.attributes.position.count > 0) {
+          const decalMat = new THREE.MeshStandardMaterial({
+            map: badgeTex,
+            transparent: true,
+            depthTest: true,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -4,
+            roughness: 0.25,
+            metalness: custom.decal === 'carbon_hood' ? 0.5 : 0.1,
+          });
+          const decalMesh = new THREE.Mesh(decalGeo, decalMat);
+          // Convert world decal into chassis local space so it rides the car cleanly
+          rig.chassis.worldToLocal(decalMesh.position);
+          const invQuat = new THREE.Quaternion();
+          rig.chassis.getWorldQuaternion(invQuat).invert();
+          decalMesh.quaternion.premultiply(invQuat);
+          rig.decalGroup.add(decalMesh);
+        } else {
+          decalGeo.dispose();
+        }
+      } catch {
+        // Fallback: canvas livery map on the body material still renders cleanly
+      }
+    }
   }
 }
 
@@ -356,6 +623,9 @@ export function setRigTargetWidth(rig: SupercarRig, targetWidth: number): void {
   const factor = targetWidth / rig.normalizedWidth;
   wrapper.scale.setScalar(factor);
   rig.shadowPlane.scale.setScalar(factor);
+  if (rig.underglowPlane) {
+    rig.underglowPlane.scale.setScalar(factor);
+  }
 }
 
 /**
@@ -645,8 +915,12 @@ function attachBugattiModel(
     flame.position.set(idx === 0 ? -0.26 : 0.26, 0.36, rearZ);
   });
 
-  // Collect any separately named wheel nodes so they spin when driving
+  // Collect any separately named wheel nodes & rim materials for live Rim Color modding
   const foundWheels: THREE.Object3D[] = [];
+  const bugattiRimMats: THREE.MeshStandardMaterial[] = [];
+  let primaryBodyMesh: THREE.Mesh | null = null;
+  let largestArea = 0;
+
   model.traverse((obj) => {
     if (!obj.visible || obj === model) return;
     const n = (obj.name || '').toLowerCase();
@@ -659,11 +933,53 @@ function attachBugattiModel(
     ) {
       foundWheels.push(obj);
     }
+    if (obj instanceof THREE.Mesh) {
+      const mats = getMaterialsArray(obj);
+      const isBody = mats.some((m) => (m.name || '').toLowerCase().includes('bugatti_eb110ss_by_alex_ka'));
+      if (isBody && obj.geometry) {
+        if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+        const sz = new THREE.Vector3();
+        obj.geometry.boundingBox?.getSize(sz);
+        const area = sz.x * sz.z + sz.x * sz.y + sz.y * sz.z;
+        if (area > largestArea) {
+          largestArea = area;
+          primaryBodyMesh = obj;
+        }
+      }
+      const isRim =
+        n.includes('rim') ||
+        n.includes('alloy') ||
+        mats.some((m) => {
+          const mn = (m.name || '').toLowerCase();
+          return mn.includes('rim') || mn.includes('alloy') || mn.includes('wheel_metal') || mn.includes('chrome_wheel');
+        });
+      if (isRim) {
+        const clonedMats = mats.map((rawMat) => {
+          const rm =
+            rawMat instanceof THREE.MeshStandardMaterial
+              ? rawMat.clone()
+              : new THREE.MeshStandardMaterial({ color: 0xe5e7eb, metalness: 1.0, roughness: 0.12 });
+          instanceMaterials.push(rm);
+          bugattiRimMats.push(rm);
+          return rm;
+        });
+        obj.material = Array.isArray(obj.material) ? clonedMats : clonedMats[0];
+      }
+    }
   });
+
+  // Attach bounding-box aligned Rear GT Spoiler & Roof Scoop
+  const mods = createVisualModMeshes(scaledBox, scaledCenter);
+  wrapper.add(mods.spoilerGroup, mods.roofScoopGroup);
 
   rig.wheels = foundWheels;
   rig.frontSteerPivots = [];
   rig.paintMaterials = bugattiPaintMats.length > 0 ? bugattiPaintMats : [rig.bodyPaintMat];
+  rig.rimMaterials = bugattiRimMats;
+  rig.primaryBodyMesh = primaryBodyMesh;
+  rig.spoilerGroup = mods.spoilerGroup;
+  rig.roofScoopGroup = mods.roofScoopGroup;
+  rig.carLocalBounds.copy(scaledBox);
   rig.normalizedWidth = RACE_CAR_WIDTH;
 
   rig.chassis.add(wrapper);
@@ -674,6 +990,7 @@ function attachBugattiModel(
   setRigTargetWidth(rig, targetWidth);
 
   return () => {
+    mods.dispose();
     instanceMaterials.forEach((m) => m.dispose());
   };
 }
@@ -775,9 +1092,26 @@ function attachFerrariModel(
     wheelMeshes.push(wObj);
   }
 
+  // Attach bounding-box aligned Rear GT Spoiler & Roof Scoop
+  const mods = createVisualModMeshes(scaledBox, scaledCenter);
+  wrapper.add(mods.spoilerGroup, mods.roofScoopGroup);
+
+  let ferrariBodyMesh: THREE.Mesh | null = null;
+  model.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const ln = (obj.name || '').toLowerCase();
+      if (ln === 'body' || ln.includes('car_body')) ferrariBodyMesh = obj;
+    }
+  });
+
   rig.wheels = wheelMeshes;
   rig.frontSteerPivots = frontSteerPivots;
   rig.paintMaterials = [rig.bodyPaintMat];
+  rig.rimMaterials = [chromeRimMat];
+  rig.primaryBodyMesh = ferrariBodyMesh;
+  rig.spoilerGroup = mods.spoilerGroup;
+  rig.roofScoopGroup = mods.roofScoopGroup;
+  rig.carLocalBounds.copy(scaledBox);
   rig.normalizedWidth = RACE_CAR_WIDTH;
 
   const rearZ = scaledBox.max.z - scaledCenter.z + 0.06;
@@ -792,6 +1126,7 @@ function attachFerrariModel(
   setRigTargetWidth(rig, targetWidth);
 
   return () => {
+    mods.dispose();
     chromeRimMat.dispose();
     tintedGlassMat.dispose();
   };
