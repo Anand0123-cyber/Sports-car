@@ -217,10 +217,10 @@ export function createEmptyCarRig(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(paint.hex),
       metalness: 0.9,
-      roughness: 0.2,
+      roughness: 0.22,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 2.2,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: isOpponent ? 1.4 : 0.6,
     })
   );
 
@@ -312,15 +312,16 @@ export function createEmptyCarRig(
  */
 export function applyPaintToRig(rig: SupercarRig, paint: PaintSwatch): void {
   const color = new THREE.Color(paint.hex);
+  const envIntensity = rig.attachedKind === 'bugatti' ? 0.6 : 1.4;
   rig.bodyPaintMat.color.copy(color);
   rig.bodyPaintMat.metalness = 0.9;
-  rig.bodyPaintMat.roughness = 0.2;
+  rig.bodyPaintMat.roughness = 0.22;
   rig.bodyPaintMat.clearcoat = 1.0;
-  rig.bodyPaintMat.envMapIntensity = 2.4;
+  rig.bodyPaintMat.envMapIntensity = envIntensity;
 
   for (const mat of rig.paintMaterials) {
     mat.color.copy(color);
-    mat.envMapIntensity = 2.4;
+    mat.envMapIntensity = envIntensity;
     mat.needsUpdate = true;
   }
 }
@@ -496,19 +497,22 @@ function attachBugattiModel(
 
       if (mName.includes('bugatti_eb110ss_by_alex_ka')) {
         const cloned = rawMat.clone() as THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
-        cloned.envMapIntensity = 2.4;
+        cloned.envMapIntensity = 0.6;
         if ('metalness' in cloned) {
           cloned.metalness = Math.max(cloned.metalness ?? 0, 0.85);
         }
         if ('roughness' in cloned) {
-          cloned.roughness = Math.min(cloned.roughness ?? 1, 0.2);
+          cloned.roughness = Math.max(cloned.roughness ?? 0.22, 0.22);
         }
         if (cloned instanceof THREE.MeshPhysicalMaterial) {
           cloned.clearcoat = 1.0;
-          cloned.clearcoatRoughness = 0.06;
+          cloned.clearcoatRoughness = 0.1;
         }
         if (options?.applyCustomPaint) {
           cloned.color.copy(rig.bodyPaintMat.color);
+        } else {
+          // Deep metallic royal blue default so there is zero white glare on the rear bumper
+          cloned.color.set('#1d4ed8');
         }
         instanceMaterials.push(cloned);
         bugattiPaintMats.push(cloned);

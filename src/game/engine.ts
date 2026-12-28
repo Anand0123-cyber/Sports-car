@@ -1,9 +1,5 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   CAR_SPECS,
   CameraMode,
@@ -112,8 +108,6 @@ export class ApexGameEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
   private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private isSoftwareGl: boolean;
@@ -238,7 +232,7 @@ export class ApexGameEngine {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.95;
+    renderer.toneMappingExposure = 0.85;
     renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -273,19 +267,6 @@ export class ApexGameEngine {
       1100
     );
     this.camera = camera;
-
-    const initW = container.clientWidth || window.innerWidth;
-    const initH = Math.max(container.clientHeight || window.innerHeight, 1);
-    if (!this.isSoftwareGl) {
-      const composer = new EffectComposer(renderer);
-      composer.addPass(new RenderPass(scene, camera));
-      // Strict threshold 1.1 + subtle strength 0.15 so white paint & sky NEVER glow white
-      const bloomPass = new UnrealBloomPass(new THREE.Vector2(initW, initH), 0.15, 0.25, 1.1);
-      composer.addPass(bloomPass);
-      composer.addPass(new OutputPass());
-      this.composer = composer;
-      this.bloomPass = bloomPass;
-    }
 
     // Three-point lighting rig (warm key, cool hemisphere fill, crisp rim)
     const keyLight = new THREE.DirectionalLight(0xfff4dc, 1.4);
@@ -400,8 +381,6 @@ export class ApexGameEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.composer?.setSize(w, h);
-    this.bloomPass?.setSize(w, h);
   }
 
   private getTrackSpec() {
@@ -1412,11 +1391,7 @@ export class ApexGameEngine {
       this.animTime += dt;
       this.stepSimulation(dt);
       this.track?.update(this.animTime);
-      if (this.composer) {
-        this.composer.render();
-      } else {
-        this.renderer.render(this.scene, this.camera);
-      }
+      this.renderer.render(this.scene, this.camera);
 
       this.hudAccum += dt;
       if ((this.phase === 'racing' || this.phase === 'countdown') && this.hudAccum >= 0.05) {
@@ -1450,8 +1425,6 @@ export class ApexGameEngine {
     (this.particleMesh.material as THREE.Material).dispose();
     this.shadowTexture.dispose();
     this.pmremGenerator.dispose();
-    this.bloomPass?.dispose();
-    this.composer?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
