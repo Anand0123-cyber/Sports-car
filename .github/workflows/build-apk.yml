@@ -41,13 +41,22 @@ jobs:
           EOF
           npx cap add android
 
-      - name: Inject AdMob App ID into AndroidManifest.xml
+      - name: Safely Inject AdMob App ID into AndroidManifest.xml
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          META_TAG='<meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-4065097952336609~2530977604"/>'
-          sed -i "s|</application>|    ${META_TAG}\n    </application>|g" "$MANIFEST"
+          python3 -c '
+          import xml.etree.ElementTree as ET
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          ET.register_namespace("android", "http://android.com")
+          tree = ET.parse(manifest_path)
+          root = tree.getroot()
+          app = root.find("application")
+          meta = ET.SubElement(app, "meta-data")
+          meta.set("{http://android.com}name", "com.google.android.gms.ads.APPLICATION_ID")
+          meta.set("{http://android.com}value", "ca-app-pub-4065097952336609~2530977604")
+          tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+          '
 
-      - name: Sync Capacitor & Build Debug APK
+      - name: Sync Capacitor & Build Signed Debug APK
         run: |
           npx cap sync android
           cd android
@@ -57,5 +66,5 @@ jobs:
       - name: Upload APK for Download
         uses: actions/upload-artifact@v4
         with:
-          name: SportsCarRacing-APK
+          name: SportsCarRacing-APK-Fixed
           path: android/app/build/outputs/apk/debug/app-debug.apk
