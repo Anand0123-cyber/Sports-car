@@ -46,17 +46,18 @@ jobs:
           python3 -c '
           import xml.etree.ElementTree as ET
           manifest_path = "android/app/src/main/AndroidManifest.xml"
-          ET.register_namespace("android", "http://android.com")
+          NS = "http://android.com"
+          ET.register_namespace("android", NS)
           tree = ET.parse(manifest_path)
           root = tree.getroot()
           app = root.find("application")
           meta = ET.SubElement(app, "meta-data")
-          meta.set("{http://android.com}name", "com.google.android.gms.ads.APPLICATION_ID")
-          meta.set("{http://android.com}value", "ca-app-pub-4065097952336609~2530977604")
+          meta.set(f"{{{NS}}}name", "com.google.android.gms.ads.APPLICATION_ID")
+          meta.set(f"{{{NS}}}value", "ca-app-pub-4065097952336609~2530977604")
           tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
           '
 
-      - name: Sync Capacitor & Build Signed Debug APK
+      - name: Sync Capacitor & Build Debug APK
         run: |
           npx cap sync android
           cd android
@@ -66,5 +67,5 @@ jobs:
       - name: Upload APK for Download
         uses: actions/upload-artifact@v4
         with:
-          name: SportsCarRacing-APK-Fixed
+          name: SportsCarRacing-APK-v2
           path: android/app/build/outputs/apk/debug/app-debug.apk
