@@ -26,12 +26,13 @@ jobs:
 
       - name: Install Dependencies & Capacitor
         run: |
-          npm install
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor-community/admob
+          npm install --legacy-peer-deps
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/admob@6 --legacy-peer-deps
 
       - name: Build Web App & Generate Android Project
         run: |
           npm run build
+          rm -f capacitor.config.json capacitor.config.ts
           npx cap init "Sports Car Racing" "com.anand.sportscar" --web-dir dist
           npx cap add android
 
