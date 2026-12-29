@@ -7,9 +7,11 @@ import {
   Lock,
   Paintbrush,
   Play,
+  Settings,
   Sparkles,
   Star,
   Sticker,
+  UserRound,
   Volume2,
   VolumeX,
   Wrench,
@@ -21,6 +23,8 @@ import {
   CarId,
   CarUpgrades,
   DECAL_OPTIONS,
+  DRIVER_SPECS,
+  DriverId,
   GameMode,
   GarageCameraPreset,
   PAINT_FINISHES,
@@ -33,8 +37,9 @@ import {
   UNDERGLOW_COLORS,
   UPGRADE_COSTS,
 } from '../game/types';
+import { DriverPreviewCanvas } from './DriverPreviewCanvas';
 
-type GarageTab = 'paint' | 'stickers' | 'mods' | 'upgrades';
+type GarageTab = 'paint' | 'stickers' | 'mods' | 'upgrades' | 'drivers';
 
 interface GarageModalProps {
   save: SaveData;
@@ -42,12 +47,14 @@ interface GarageModalProps {
   onSelectMode: (mode: GameMode) => void;
   onSelectCar: (carId: CarId) => void;
   onUnlockCar: (carId: CarId) => void;
+  onSelectDriver: (driverId: DriverId) => void;
   onSelectPaint: (paintId: string) => void;
   onSelectTrack: (trackId: TrackId) => void;
   onUpdateCustomization: (patch: Partial<CarCustomization>) => void;
   onPurchaseUpgrade: (stat: keyof CarUpgrades) => void;
   onCameraPreset: (preset: GarageCameraPreset) => void;
   onToggleMute: () => void;
+  onOpenSettings: () => void;
   onWatchAdCoins: () => void;
   onDriveNow: () => void;
 }
@@ -72,12 +79,14 @@ export function GarageModal({
   onSelectMode,
   onSelectCar,
   onUnlockCar,
+  onSelectDriver,
   onSelectPaint,
   onSelectTrack,
   onUpdateCustomization,
   onPurchaseUpgrade,
   onCameraPreset,
   onToggleMute,
+  onOpenSettings,
   onWatchAdCoins,
   onDriveNow,
 }: GarageModalProps) {
@@ -127,6 +136,15 @@ export function GarageModal({
           </button>
           <button
             type="button"
+            onClick={onOpenSettings}
+            title="Settings & Load Tree .GLB"
+            aria-label="Open settings"
+            className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/15 bg-[#090d14]/78 backdrop-blur-xl text-zinc-200 hover:bg-white/15 hover:text-white cursor-pointer"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={onToggleMute}
             title="Mute / Unmute"
             aria-label="Mute or unmute audio"
@@ -156,6 +174,7 @@ export function GarageModal({
                 { id: 'stickers', label: 'Stickers', Icon: Sticker },
                 { id: 'mods', label: 'Mods', Icon: Wrench },
                 { id: 'upgrades', label: 'Upgrades', Icon: Gauge },
+                { id: 'drivers', label: 'Drivers', Icon: UserRound },
               ] as const
             ).map(({ id, label, Icon }) => (
               <button
@@ -426,6 +445,57 @@ export function GarageModal({
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {tab === 'drivers' && (
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-stretch">
+                <div className="sm:col-span-5">
+                  <DriverPreviewCanvas
+                    driverId={save.selectedDriver}
+                    className="h-[190px] sm:h-[210px] w-full"
+                  />
+                </div>
+                <div className="sm:col-span-7 flex flex-col justify-between gap-2">
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {DRIVER_SPECS.map((d) => {
+                      const active = save.selectedDriver === d.id;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => onSelectDriver(d.id)}
+                          className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-sky-400 bg-sky-500/20 text-white'
+                              : 'border-white/12 bg-white/5 text-zinc-300 hover:border-white/30'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="h-3 w-3 rounded-full border border-white/40 shrink-0"
+                                style={{ backgroundColor: d.suitColor }}
+                              />
+                              <span className="text-xs font-bold text-white">{d.role}</span>
+                              <span className="text-[11px] text-zinc-400 truncate">· {d.name}</span>
+                            </div>
+                            <div className="mt-0.5 text-[10px] text-zinc-400 truncate">
+                              {d.tagline}
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                              active ? 'bg-sky-500 text-white' : 'bg-white/10 text-zinc-300'
+                            }`}
+                          >
+                            {active ? 'Active' : 'Select'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
           </div>

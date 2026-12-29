@@ -9,7 +9,9 @@ import {
   CarUpgrades,
   ControlInput,
   DEFAULT_CUSTOMIZATION,
+  DEFAULT_DRIVER_ID,
   DEFAULT_UPGRADES,
+  DriverId,
   FinishSummary,
   GameMode,
   GamePhase,
@@ -35,6 +37,22 @@ import {
 import { buildTrack, BuiltTrack, TrackFrame } from './track';
 import { createContactShadowTexture } from './textures';
 import { audioManager } from '../utils/AudioManager.js';
+import { assetManager } from './AssetManager';
+import { CustomTreePackInfo, loadGlbFromFile } from './foliage';
+import { CustomBuildingPackInfo } from './buildings';
+import {
+  CabinMetrics,
+  computeCabinMetrics,
+  createDriverDoorHingeRig,
+  DoorHingeRig,
+  DriverRig,
+  loadDriverRigAsync,
+  resetDriverToStanding,
+  setDriverHeadVisible,
+  updateDriverEnterCutscene,
+  updateDriverIdle,
+  updateDriverSeated,
+} from './drivers';
 
 interface RacerState {
   id: string;
@@ -138,6 +156,19 @@ export class ApexGameEngine {
 
   private track: BuiltTrack | null = null;
   private playerRig: SupercarRig | null = null;
+  private driverRig: DriverRig | null = null;
+  private doorHingeRig: DoorHingeRig | null = null;
+  private driverId: DriverId = DEFAULT_DRIVER_ID;
+  private cabinMetrics: CabinMetrics = computeCabinMetrics(
+    new THREE.Box3(new THREE.Vector3(-1.2, 0, -2.5), new THREE.Vector3(1.2, 1.32, 2.5))
+  );
+  private enterTimer = 0;
+  private readonly enterDuration = 2.7;
+  private doorCloseSoundPlayed = false;
+  private driverLoadToken = 0;
+  private entryGlowLight: THREE.PointLight | null = null;
+  private playerGlassMats: Array<{ mat: THREE.Material; baseOpacity: number; baseTransparent: boolean }> = [];
+  private resizeObserver: ResizeObserver | null = null;
   private modelLoadToken = 0;
   private rivalLoadToken = 0;
   private customPaintApplied = false;
@@ -191,7 +222,7 @@ export class ApexGameEngine {
   private timeLeftSec = 60;
   private countdownTimer = 0;
   private lastCountdownBeep = 4;
-  private menuOrbitAngle = 0.65;
+  private menuOrbitAngle = -0.82;
   private menuDragging = false;
   private menuOrbitVel = 0;
   private menuAutoResumeDelay = 0;
@@ -220,9 +251,13 @@ export class ApexGameEngine {
   private animTime = 0;
   private hudAccum = 0;
   private disposed = false;
+  private customTreePack: { scene: THREE.Group; fileName: string } | null = null;
+  private customBuildingPack: { scene: THREE.Group; fileName: string } | null = null;
   private keyDownHandler: (e: KeyboardEvent) => void;
   private keyUpHandler: (e: KeyboardEvent) => void;
   private resizeHandler: () => void;
+  private orientationHandler: () => void;
+  private orientationTimer: number | null = null;
   private contextLostHandler: (e: Event) => void;
   private contextRestoredHandler: () => void;
 
@@ -233,6 +268,7 @@ export class ApexGameEngine {
     mode: GameMode;
     muted: boolean;
     volume?: number;
+    driverId?: DriverId;
     customization?: CarCustomization;
     upgrades?: CarUpgrades;
   }) {
@@ -242,6 +278,7 @@ export class ApexGameEngine {
     this.carId = initial.carId;
     this.paintId = initial.paintId;
     this.mode = initial.mode;
+    if (initial.driverId) this.driverId = initial.driverId;
     if (initial.customization) this.customization = { ...initial.customization };
     if (initial.upgrades) this.upgrades = { ...initial.upgrades };
     if (typeof initial.volume === 'number') this.audio.setVolume(initial.volume);
@@ -269,14 +306,17 @@ export class ApexGameEngine {
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.85;
-    renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.toneMappingExposure = 0.9;
+    renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = !this.isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    const initW = container.clientWidth || window.innerWidth;
+    const initH = Math.max(container.clientHeight || window.innerHeight, 1);
+    renderer.setSize(initW, initH);
     container.appendChild(renderer.domElement);
     this.renderer = renderer;
     this.maxAniso = renderer.capabilities.getMaxAnisotropy();
+    assetManager.setMaxAnisotropy(this.maxAniso);
 
     // Context loss safety
     this.contextLostHandler = (e: Event) => {
@@ -292,17 +332,13 @@ export class ApexGameEngine {
     const scene = new THREE.Scene();
     this.scene = scene;
 
-    // Studio RoomEnvironment reflection map on every device
+    // Subtle studio reflection map (zero white haze)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     this.pmremGenerator = pmremGenerator;
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.75;
 
-    const camera = new THREE.PerspectiveCamera(
-      62,
-      (container.clientWidth || window.innerWidth) / Math.max(container.clientHeight || window.innerHeight, 1),
-      0.2,
-      1100
-    );
+    const camera = new THREE.PerspectiveCamera(62, initW / initH, 0.2, 1100);
     this.camera = camera;
 
     // Smooth 360° OrbitControls enabled during Garage customization mode
@@ -323,9 +359,9 @@ export class ApexGameEngine {
     this.orbitControls = orbitControls;
 
     // Three-point lighting rig (warm key, cool hemisphere fill, crisp rim)
-    const keyLight = new THREE.DirectionalLight(0xfff4dc, 1.4);
+    const keyLight = new THREE.DirectionalLight(0xfff4dc, 1.35);
     keyLight.castShadow = !this.isSoftwareGl;
-    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.mapSize.set(512, 512);
     keyLight.shadow.camera.near = 5;
     keyLight.shadow.camera.far = 175;
     keyLight.shadow.camera.left = -55;
@@ -424,7 +460,22 @@ export class ApexGameEngine {
     window.addEventListener('keyup', this.keyUpHandler);
 
     this.resizeHandler = () => this.handleResize();
+    this.orientationHandler = () => {
+      this.handleResize();
+      if (this.orientationTimer !== null) {
+        window.clearTimeout(this.orientationTimer);
+      }
+      this.orientationTimer = window.setTimeout(() => {
+        this.orientationTimer = null;
+        if (!this.disposed) this.handleResize();
+      }, 120);
+    };
     window.addEventListener('resize', this.resizeHandler);
+    window.addEventListener('orientationchange', this.orientationHandler);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
 
     this.lastTime = performance.now();
     this.emitHud();
@@ -480,8 +531,10 @@ export class ApexGameEngine {
   private handleResize(): void {
     const w = this.container.clientWidth || window.innerWidth;
     const h = Math.max(this.container.clientHeight || window.innerHeight, 1);
+    const dpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
   }
 
@@ -524,6 +577,23 @@ export class ApexGameEngine {
     this.rimLight.intensity = tSpec.rimIntensity;
 
     const track = buildTrack(tSpec, this.maxAniso);
+    if (this.customTreePack) {
+      try {
+        track.foliage.applyCustomGlbScene(this.customTreePack.scene, this.customTreePack.fileName);
+      } catch {
+        // Ignore if pack fails on track rebuild; keep default trees
+      }
+    }
+    if (this.customBuildingPack) {
+      try {
+        track.buildings.applyCustomGlbScene(
+          this.customBuildingPack.scene,
+          this.customBuildingPack.fileName
+        );
+      } catch {
+        // Ignore if pack fails on track rebuild; keep default buildings
+      }
+    }
     this.track = track;
     this.scene.add(track.group);
 
@@ -532,9 +602,143 @@ export class ApexGameEngine {
     });
     this.scene.add(this.playerRig.root);
     this.attachPlayerModel();
+    this.mountPlayerDriver();
 
     this.resetGridPositions();
     this.snapCameraImmediate();
+  }
+
+  private mountPlayerDriver(): void {
+    const carRig = this.playerRig;
+    if (!carRig) return;
+
+    const token = ++this.driverLoadToken;
+    if (this.driverRig) {
+      this.driverRig.root.parent?.remove(this.driverRig.root);
+      this.driverRig.dispose();
+      this.driverRig = null;
+    }
+
+    this.refreshDoorHingeRig();
+
+    loadDriverRigAsync(this.driverId, { castShadows: !this.isSoftwareGl })
+      .then((rig) => {
+        if (this.disposed || token !== this.driverLoadToken || !this.playerRig) {
+          rig.dispose();
+          return;
+        }
+        // Parent inside car chassis so driver moves seamlessly with suspension, pitch & roll
+        this.playerRig.chassis.add(rig.root);
+        this.driverRig = rig;
+
+        if (this.phase === 'menu') {
+          resetDriverToStanding(rig, this.cabinMetrics);
+          updateDriverIdle(rig, 0.016);
+        } else if (this.phase === 'entering') {
+          const progress = THREE.MathUtils.clamp(this.enterTimer / this.enterDuration, 0, 1);
+          rig.root.visible = true;
+          updateDriverEnterCutscene(
+            rig,
+            this.doorHingeRig,
+            progress,
+            0.016,
+            this.cabinMetrics,
+            this.playerRig.leftDoorPivot
+          );
+        } else {
+          const lateralG = THREE.MathUtils.clamp(this.playerLateralVel / 9.5, -1, 1);
+          updateDriverSeated(rig, this.playerSteer, lateralG, this.cabinMetrics);
+        }
+        this.syncDriverHeadVisibility();
+      })
+      .catch(() => {
+        // Keep race playable cleanly even if external humanoid GLB CDN is temporarily blocked
+      });
+  }
+
+  private refreshDoorHingeRig(): void {
+    const carRig = this.playerRig;
+    if (!carRig) return;
+    if (this.doorHingeRig) {
+      this.doorHingeRig.dispose();
+      this.doorHingeRig.pivot.parent?.remove(this.doorHingeRig.pivot);
+      this.doorHingeRig = null;
+    }
+    const door = createDriverDoorHingeRig(this.cabinMetrics, carRig.discreteLeftDoorMesh);
+    carRig.chassis.add(door.pivot);
+    this.doorHingeRig = door;
+
+    // Attach subtle cockpit entry highlight light inside driver-side doorway
+    if (!this.entryGlowLight) {
+      this.entryGlowLight = new THREE.PointLight(0x38bdf8, 0, 4.2);
+    }
+    this.entryGlowLight.intensity = 0;
+    this.entryGlowLight.position.set(
+      this.cabinMetrics.seatPos.x - 0.35,
+      this.cabinMetrics.carHeight * 0.65,
+      this.cabinMetrics.seatPos.z
+    );
+    carRig.chassis.add(this.entryGlowLight);
+  }
+
+  private syncDriverHeadVisibility(): void {
+    if (!this.driverRig) return;
+    // Hide driver's head/hair mesh ONLY in Driver Cockpit View (visible in Chase & Hood modes!)
+    const showHead =
+      this.phase === 'menu' || this.phase === 'entering' || this.cameraMode !== 'cockpit';
+    setDriverHeadVisible(this.driverRig, showHead);
+  }
+
+  private collectCarGlassMaterials(): void {
+    this.playerGlassMats = [];
+    if (!this.playerRig) return;
+    const seen = new Set<THREE.Material>();
+    this.playerRig.chassis.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (this.doorHingeRig && obj.parent === this.doorHingeRig.pivot) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m || seen.has(m)) continue;
+        const lower = (m.name || '').toLowerCase();
+        const meshLower = (obj.name || '').toLowerCase();
+        const isGlass =
+          lower.includes('windofs') ||
+          lower.includes('windor') ||
+          lower.includes('glass') ||
+          lower.includes('window') ||
+          lower.includes('windshield') ||
+          meshLower.includes('windofs') ||
+          meshLower.includes('windor') ||
+          meshLower.includes('glass') ||
+          meshLower.includes('window') ||
+          meshLower.includes('windshield');
+        if (isGlass) {
+          m.transparent = true;
+          m.opacity = 0.25;
+          m.depthWrite = false;
+          m.needsUpdate = true;
+          seen.add(m);
+          this.playerGlassMats.push({
+            mat: m,
+            baseOpacity: 0.25,
+            baseTransparent: true,
+          });
+        }
+      }
+    });
+  }
+
+  private setCarWindowOpenness(openness: number): void {
+    const t = THREE.MathUtils.clamp(openness, 0, 1);
+    for (const entry of this.playerGlassMats) {
+      if (t <= 0.001) {
+        entry.mat.opacity = entry.baseOpacity;
+        entry.mat.transparent = entry.baseTransparent;
+      } else {
+        entry.mat.transparent = true;
+        entry.mat.opacity = THREE.MathUtils.lerp(entry.baseOpacity, 0.1, t);
+      }
+    }
   }
 
   private getTargetPlayerWidth(): number {
@@ -566,6 +770,28 @@ export class ApexGameEngine {
           targetWidth: this.getTargetPlayerWidth(),
         });
         applyCustomizationToRig(this.playerRig, this.getPaintSwatch(), this.customization);
+        this.cabinMetrics = computeCabinMetrics(this.playerRig.carLocalBounds);
+        this.refreshDoorHingeRig();
+        this.collectCarGlassMaterials();
+        if (this.driverRig) {
+          if (this.phase === 'menu') {
+            resetDriverToStanding(this.driverRig, this.cabinMetrics);
+          } else if (this.phase === 'entering') {
+            const progress = THREE.MathUtils.clamp(this.enterTimer / this.enterDuration, 0, 1);
+            this.driverRig.root.visible = true;
+            updateDriverEnterCutscene(
+              this.driverRig,
+              this.doorHingeRig,
+              progress,
+              0.016,
+              this.cabinMetrics,
+              this.playerRig.leftDoorPivot
+            );
+          } else {
+            const lateralG = THREE.MathUtils.clamp(this.playerLateralVel / 9.5, -1, 1);
+            updateDriverSeated(this.driverRig, this.playerSteer, lateralG, this.cabinMetrics);
+          }
+        }
         this.callbacks.onModelStatus?.({ loading: false, progress: 100, error: null, modelName });
       })
       .catch((err) => {
@@ -587,14 +813,14 @@ export class ApexGameEngine {
         if (this.disposed || token !== this.rivalLoadToken) return;
         for (const r of this.rivals) {
           attachCarModelToRig(r.rig, 'ferrari', ferrariTemplate, {
-            castShadows: !r.isTraffic && !this.isSoftwareGl,
+            castShadows: false,
             targetWidth: RACE_CAR_WIDTH,
           });
           r.rig.bodyPaintMat.color.set(r.color);
-          r.rig.bodyPaintMat.metalness = 0.9;
-          r.rig.bodyPaintMat.roughness = 0.18;
-          r.rig.bodyPaintMat.clearcoat = 1.0;
-          r.rig.bodyPaintMat.envMapIntensity = 2.2;
+          r.rig.bodyPaintMat.metalness = 0.85;
+          r.rig.bodyPaintMat.roughness = 0.22;
+          r.rig.bodyPaintMat.clearcoat = 0.85;
+          r.rig.bodyPaintMat.envMapIntensity = 0.72;
         }
       })
       .catch((err) => {
@@ -802,6 +1028,18 @@ export class ApexGameEngine {
     this.upgrades = { ...upgrades };
   }
 
+  public setDriver(driverId: DriverId): void {
+    if (this.driverId === driverId && this.driverRig) return;
+    this.driverId = driverId;
+    this.mountPlayerDriver();
+    // Smoothly glance showroom camera toward the driver standing beside the left door
+    if (this.phase === 'menu' && !this.garageOpen) {
+      this.menuOrbitAngle = -0.82;
+      this.menuOrbitVel = 0;
+      this.menuAutoResumeDelay = 4.5;
+    }
+  }
+
   public setGarageOpen(open: boolean): void {
     this.garageOpen = open;
     this.orbitControls.enabled = open && this.phase === 'menu';
@@ -845,32 +1083,102 @@ export class ApexGameEngine {
     this.garageTargetGoal = new THREE.Vector3().copy(p).add(lookOffset);
   }
 
-  public startRace(): void {
+  public startRace(skipCutscene = false): void {
     this.audio.unlock();
     this.audio.resetGearbox();
-    this.audio.resumeLoops();
     this.garageOpen = false;
     this.orbitControls.enabled = false;
     this.garagePresetGoal = null;
     this.garageTargetGoal = null;
+    this.calloutText = null;
+
+    if (!skipCutscene && this.driverRig && this.playerRig) {
+      // Ensure the cutscene uses the exact selected Garage driver model
+      if (this.driverRig.driverId !== this.driverId) {
+        this.mountPlayerDriver();
+      }
+      // Stage 2: 2.7s hinged-door swing open -> step in & sit -> door close
+      this.phase = 'entering';
+      this.enterTimer = 0;
+      this.doorCloseSoundPlayed = false;
+      this.audio.pauseLoops();
+      this.audio.playDoorLatch(true);
+      if (this.doorHingeRig) {
+        this.doorHingeRig.pivot.rotation.y = 0;
+      }
+      if (this.playerRig.leftDoorPivot) {
+        this.playerRig.leftDoorPivot.rotation.y = 0;
+      }
+      if (this.driverRig && this.driverRig.driverId === this.driverId) {
+        resetDriverToStanding(this.driverRig, this.cabinMetrics);
+        this.driverRig.root.visible = true;
+      }
+      if (this.entryGlowLight) {
+        this.entryGlowLight.intensity = 0;
+      }
+      this.syncDriverHeadVisibility();
+      this.emitHud();
+      return;
+    }
+
+    this.enterRaceCountdown();
+  }
+
+  private enterRaceCountdown(): void {
+    this.audio.resumeLoops();
     this.phase = 'countdown';
+    if (this.doorHingeRig) {
+      this.doorHingeRig.pivot.rotation.y = 0;
+    }
+    if (this.playerRig?.leftDoorPivot) {
+      this.playerRig.leftDoorPivot.rotation.y = 0;
+    }
+    if (this.entryGlowLight) {
+      this.entryGlowLight.intensity = 0;
+    }
+    this.setCarWindowOpenness(0);
     if (this.playerRig) {
       setRigTargetWidth(this.playerRig, this.getTargetPlayerWidth());
+    }
+    if (this.driverRig && this.playerRig) {
+      if (this.driverRig.root.parent !== this.playerRig.chassis) {
+        this.playerRig.chassis.add(this.driverRig.root);
+      }
+      this.driverRig.root.visible = true;
+      updateDriverSeated(this.driverRig, 0, 0, this.cabinMetrics);
     }
     this.resetGridPositions();
     this.countdownTimer = 3.2;
     this.lastCountdownBeep = 4;
     this.calloutText = null;
+    this.syncDriverHeadVisibility();
     this.snapCameraImmediate();
     this.emitHud();
   }
 
   public returnToMenu(): void {
     this.phase = 'menu';
+    this.enterTimer = 0;
+    if (this.doorHingeRig) {
+      this.doorHingeRig.pivot.rotation.y = 0;
+    }
+    if (this.playerRig?.leftDoorPivot) {
+      this.playerRig.leftDoorPivot.rotation.y = 0;
+    }
+    if (this.entryGlowLight) {
+      this.entryGlowLight.intensity = 0;
+    }
+    this.setCarWindowOpenness(0);
     if (this.playerRig) {
       setRigTargetWidth(this.playerRig, this.getTargetPlayerWidth());
     }
+    if (this.driverRig) {
+      resetDriverToStanding(this.driverRig, this.cabinMetrics);
+      updateDriverIdle(this.driverRig, 0.016);
+    }
+    this.menuOrbitAngle = -0.82;
     this.resetGridPositions();
+    this.syncDriverHeadVisibility();
     this.audio.pauseLoops();
     this.emitHud();
   }
@@ -889,9 +1197,18 @@ export class ApexGameEngine {
   }
 
   public cycleCamera(): void {
-    const order: CameraMode[] = ['chase', 'far', 'hood'];
+    const order: CameraMode[] = ['chase', 'hood', 'cockpit'];
     const idx = order.indexOf(this.cameraMode);
     this.cameraMode = order[(idx + 1) % order.length];
+    this.syncDriverHeadVisibility();
+    // Snap immediately to calibrated camera mount so switching never flies through engine/body geometry
+    if (this.phase === 'racing' || this.phase === 'countdown') {
+      this.computeCameraGoals();
+      _camCurrentPos.copy(_camGoalPos);
+      _camCurrentLook.copy(_camGoalLook);
+      this.camera.position.copy(_camCurrentPos);
+      this.camera.lookAt(_camCurrentLook);
+    }
     this.emitHud();
   }
 
@@ -908,6 +1225,44 @@ export class ApexGameEngine {
   public setVolume(volume: number): void {
     this.audio.setVolume(volume);
     this.emitHud();
+  }
+
+  public async loadCustomTreePack(file: File): Promise<CustomTreePackInfo> {
+    const glbScene = await loadGlbFromFile(file);
+    if (this.disposed || !this.track) {
+      throw new Error('Track is not ready yet. Please try again in a moment.');
+    }
+    const info = this.track.foliage.applyCustomGlbScene(glbScene, file.name);
+    this.customTreePack = { scene: glbScene, fileName: file.name };
+    return info;
+  }
+
+  public resetDefaultTrees(): void {
+    this.customTreePack = null;
+    this.track?.foliage.resetToDefault();
+  }
+
+  public getCustomTreePackInfo(): CustomTreePackInfo | null {
+    return this.track?.foliage.getCustomPackInfo() ?? null;
+  }
+
+  public async loadCustomBuildingPack(file: File): Promise<CustomBuildingPackInfo> {
+    const glbScene = await loadGlbFromFile(file);
+    if (this.disposed || !this.track) {
+      throw new Error('Track is not ready yet. Please try again in a moment.');
+    }
+    const info = this.track.buildings.applyCustomGlbScene(glbScene, file.name);
+    this.customBuildingPack = { scene: glbScene, fileName: file.name };
+    return info;
+  }
+
+  public resetDefaultBuildings(): void {
+    this.customBuildingPack = null;
+    this.track?.buildings.resetToDefault();
+  }
+
+  public getCustomBuildingPackInfo(): CustomBuildingPackInfo | null {
+    return this.track?.buildings.getCustomPackInfo() ?? null;
   }
 
   private triggerCallout(text: string): void {
@@ -1090,8 +1445,21 @@ export class ApexGameEngine {
     }
 
     if (this.phase === 'menu') {
+      // Stage 0: Rigged SkinnedMesh driver idle breathing clip via AnimationMixer
+      if (this.driverRig) {
+        this.driverRig.root.position.copy(this.cabinMetrics.standingPos);
+        this.driverRig.root.scale.setScalar(this.cabinMetrics.standingScale);
+        updateDriverIdle(this.driverRig, dt);
+      }
+      if (this.doorHingeRig) {
+        this.doorHingeRig.pivot.rotation.y = 0;
+      }
+      if (this.playerRig.leftDoorPivot) {
+        this.playerRig.leftDoorPivot.rotation.y = 0;
+      }
+
       if (this.garageOpen) {
-        // Garage OrbitControls with smooth camera preset easing
+        // Garage OrbitControls with smooth camera preset easing & y >= 0.15 floor constraint
         if (this.garagePresetGoal && this.garageTargetGoal) {
           this.camera.position.lerp(this.garagePresetGoal, Math.min(1, dt * 6));
           this.orbitControls.target.lerp(this.garageTargetGoal, Math.min(1, dt * 6));
@@ -1101,6 +1469,7 @@ export class ApexGameEngine {
           }
         }
         this.orbitControls.update();
+        this.camera.position.y = Math.max(0.15, this.camera.position.y);
         _camCurrentPos.copy(this.camera.position);
         _camCurrentLook.copy(this.orbitControls.target);
         this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 48, 5, dt);
@@ -1117,17 +1486,17 @@ export class ApexGameEngine {
         } else if (this.menuAutoResumeDelay > 0) {
           this.menuAutoResumeDelay -= dt;
         } else {
-          this.menuOrbitAngle += dt * 0.22;
+          this.menuOrbitAngle += dt * 0.14;
         }
       }
       const p = this.playerRig.root.position;
-      const radius = 6.6;
+      const radius = 6.9;
       _camGoalPos.set(
         p.x + Math.sin(this.menuOrbitAngle) * radius,
-        p.y + 2.05 + Math.sin(this.menuOrbitAngle * 0.7) * 0.16,
+        p.y + 1.95 + Math.sin(this.menuOrbitAngle * 0.7) * 0.12,
         p.z + Math.cos(this.menuOrbitAngle) * radius
       );
-      _camGoalLook.set(p.x, p.y + 0.85, p.z);
+      _camGoalLook.set(p.x - 0.55, p.y + 0.88, p.z);
       const dampLambda = this.menuDragging ? 14 : 5.5;
       _camCurrentPos.x = THREE.MathUtils.damp(_camCurrentPos.x, _camGoalPos.x, dampLambda, dt);
       _camCurrentPos.y = THREE.MathUtils.damp(_camCurrentPos.y, _camGoalPos.y, dampLambda, dt);
@@ -1137,9 +1506,88 @@ export class ApexGameEngine {
       _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _camGoalLook.z, 7, dt);
       this.camera.position.copy(_camCurrentPos);
       this.camera.lookAt(_camCurrentLook);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 52, 4, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 50, 4, dt);
       this.camera.updateProjectionMatrix();
       this.updateShadowTarget();
+      return;
+    }
+
+    if (this.phase === 'entering') {
+      // 2.7s Physical Hinged-Door Cockpit Entry Sequence:
+      //   0.0s - 0.7s: Physical leftDoorPivot swings wide open (-60° / -1.05 rad) with latch sound
+      //   0.7s - 2.1s: Scaled-0.52x driver steps through the open doorway & sits onto the seat
+      //   2.1s - 2.7s: Door swings shut flush to 0° with cushioned close thud & camera glides behind car
+      this.enterTimer += dt;
+      const progress = THREE.MathUtils.clamp(this.enterTimer / this.enterDuration, 0, 1);
+
+      if (!this.doorCloseSoundPlayed && progress >= 0.92) {
+        this.doorCloseSoundPlayed = true;
+        this.audio.playDoorLatch(false);
+      }
+
+      if (this.driverRig) {
+        updateDriverEnterCutscene(
+          this.driverRig,
+          this.doorHingeRig,
+          progress,
+          dt,
+          this.cabinMetrics,
+          this.playerRig.leftDoorPivot
+        );
+      }
+
+      // Smoothly clear cabin glass and pulse cockpit glow while the real door stands wide open
+      const smooth01 = (e0: number, e1: number, x: number) => {
+        const u = THREE.MathUtils.clamp((x - e0) / Math.max(e1 - e0, 0.0001), 0, 1);
+        return u * u * (3 - 2 * u);
+      };
+      const glassOpen = smooth01(0.02, 0.22, progress) * (1 - smooth01(0.76, 0.98, progress));
+      this.setCarWindowOpenness(glassOpen);
+      if (this.entryGlowLight) {
+        this.entryGlowLight.intensity = glassOpen * (2.6 + Math.sin(progress * Math.PI * 6) * 0.4);
+      }
+
+      // Clear side-three-quarter view showcasing the real hinged door opening wide, sweeping to chase cam
+      const cw = this.cabinMetrics.carWidth;
+      const ch = this.cabinMetrics.carHeight;
+      const cl = this.cabinMetrics.carLength;
+      const camCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-cw * 2.15, ch * 1.62, cl * 0.88),
+        new THREE.Vector3(-cw * 1.72, ch * 1.88, cl * 0.56),
+        new THREE.Vector3(-cw * 1.05, ch * 2.02, cl * 1.08),
+        new THREE.Vector3(0, 2.8, 7.5),
+      ]);
+      camCurve.getPoint(progress, _tmpVecA);
+      this.playerRig.chassis.localToWorld(_tmpVecA);
+
+      const chaseBlend = smooth01(0.72, 1.0, progress);
+      if (this.driverRig && chaseBlend < 0.98) {
+        _tmpVecB.set(
+          THREE.MathUtils.lerp(this.driverRig.root.position.x + 0.14, 0, chaseBlend),
+          THREE.MathUtils.lerp(ch * 0.62, 1.15, chaseBlend),
+          THREE.MathUtils.lerp(this.driverRig.root.position.z, -18, chaseBlend)
+        );
+      } else {
+        _tmpVecB.set(0, 1.15, -18);
+      }
+      this.playerRig.chassis.localToWorld(_tmpVecB);
+
+      _camCurrentPos.x = THREE.MathUtils.damp(_camCurrentPos.x, _tmpVecA.x, 7.5, dt);
+      _camCurrentPos.y = THREE.MathUtils.damp(_camCurrentPos.y, _tmpVecA.y, 7.5, dt);
+      _camCurrentPos.z = THREE.MathUtils.damp(_camCurrentPos.z, _tmpVecA.z, 7.5, dt);
+      _camCurrentLook.x = THREE.MathUtils.damp(_camCurrentLook.x, _tmpVecB.x, 8.0, dt);
+      _camCurrentLook.y = THREE.MathUtils.damp(_camCurrentLook.y, _tmpVecB.y, 8.0, dt);
+      _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _tmpVecB.z, 8.0, dt);
+
+      this.camera.position.copy(_camCurrentPos);
+      this.camera.lookAt(_camCurrentLook);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, THREE.MathUtils.lerp(48, 60, chaseBlend), 5.0, dt);
+      this.camera.updateProjectionMatrix();
+      this.updateShadowTarget();
+
+      if (progress >= 1.0) {
+        this.enterRaceCountdown();
+      }
       return;
     }
 
@@ -1160,6 +1608,9 @@ export class ApexGameEngine {
         this.setStartLights(4);
         this.audio.playCountdown(true);
         this.triggerCallout('Go!');
+      }
+      if (this.driverRig) {
+        updateDriverSeated(this.driverRig, this.playerSteer, 0, this.cabinMetrics);
       }
       this.updateCamera(dt, false);
       this.updateShadowTarget();
@@ -1528,6 +1979,17 @@ export class ApexGameEngine {
     }
     this.skidMesh.instanceMatrix.needsUpdate = true;
 
+    // RFC-001 Section 3.3: Real-time cockpit steering coupling (±35°) & lateral G-force torso roll (±4°)
+    if (this.playerRig?.steeringWheelMesh && this.playerRig.steeringRestQuat) {
+      const wheelAngle = -this.playerSteer * (35 * THREE.MathUtils.DEG2RAD);
+      this.playerRig.steeringWheelMesh.quaternion.copy(this.playerRig.steeringRestQuat);
+      this.playerRig.steeringWheelMesh.rotateZ(wheelAngle);
+    }
+    if (this.driverRig) {
+      const lateralG = THREE.MathUtils.clamp(this.playerLateralVel / 9.5, -1, 1);
+      updateDriverSeated(this.driverRig, this.playerSteer, lateralG, this.cabinMetrics);
+    }
+
     // Camera choreography & shadow follow
     this.updateCamera(dt, true);
     this.updateShadowTarget();
@@ -1547,37 +2009,52 @@ export class ApexGameEngine {
     this.liveRpmRatio = gearbox.rpmRatio;
   }
 
-  private updateCamera(dt: number, dynamicFov: boolean): void {
-    if (!this.track) return;
-    const f = this.track.getFrameAtS(this.playerS, _tmpFrame);
-    const fAhead = this.track.getFrameAtS(this.playerS + 18, _tmpFrameAhead);
+  /**
+   * Computes exact camera position & lookAt target calibrated in `playerRig.chassis` local space
+   * (car forward = -Z, rear = +Z, driver left = -X, up = +Y).
+   */
+  private computeCameraGoals(): void {
+    if (!this.playerRig) return;
+    this.playerRig.root.updateMatrixWorld(true);
 
-    if (this.cameraMode === 'hood') {
-      _camGoalPos.copy(f.point).addScaledVector(f.right, this.playerLateral).addScaledVector(f.tangent, -0.3);
-      _camGoalPos.y += 1.48;
-      _camGoalLook.copy(fAhead.point).addScaledVector(fAhead.right, this.playerLateral * 0.7);
-      _camGoalLook.y += 1.15;
-    } else if (this.cameraMode === 'far') {
-      _camGoalPos.copy(f.point).addScaledVector(f.right, this.playerLateral * 0.85).addScaledVector(f.tangent, -12.6);
-      _camGoalPos.y += 5.4;
-      _camGoalLook.copy(fAhead.point).addScaledVector(fAhead.right, this.playerLateral * 0.65);
-      _camGoalLook.y += 1.3;
+    if (this.cameraMode === 'cockpit') {
+      // MODE 2 — DRIVER COCKPIT VIEW: exact eye level inside left seat, clear through windshield
+      _tmpVecA.set(-0.34, 1.02, -0.18);
+      _tmpVecB.set(-0.34, 0.98, -15.0);
+    } else if (this.cameraMode === 'hood') {
+      // MODE 1 — HOOD / BONNET CAMERA: cleanly on top of front hood ahead of windshield
+      _tmpVecA.set(0, 1.15, -0.95);
+      _tmpVecB.set(0, 1.0, -15.0);
     } else {
-      // Crisp chase camera framing full Bugatti above bottom HUD buttons
-      _camGoalPos.copy(f.point).addScaledVector(f.right, this.playerLateral * 0.94).addScaledVector(f.tangent, -7.5);
-      _camGoalPos.y += 2.8;
-      _camGoalLook.copy(fAhead.point).addScaledVector(fAhead.right, this.playerLateral * 0.72);
-      _camGoalLook.y += 1.15;
+      // MODE 0 — CHASE CAMERA (DEFAULT): behind and slightly above car, looking ahead
+      _tmpVecA.set(0, 2.1, 5.2);
+      _tmpVecB.set(0, 1.0, -4.0);
     }
 
-    const followLambda = this.cameraMode === 'hood' ? 24 : 9.5;
-    _camCurrentPos.x = THREE.MathUtils.damp(_camCurrentPos.x, _camGoalPos.x, followLambda, dt);
-    _camCurrentPos.y = THREE.MathUtils.damp(_camCurrentPos.y, _camGoalPos.y, followLambda, dt);
-    _camCurrentPos.z = THREE.MathUtils.damp(_camCurrentPos.z, _camGoalPos.z, followLambda, dt);
+    this.playerRig.chassis.localToWorld(_tmpVecA);
+    this.playerRig.chassis.localToWorld(_tmpVecB);
+    _camGoalPos.copy(_tmpVecA);
+    _camGoalLook.copy(_tmpVecB);
+  }
 
-    _camCurrentLook.x = THREE.MathUtils.damp(_camCurrentLook.x, _camGoalLook.x, followLambda + 2, dt);
-    _camCurrentLook.y = THREE.MathUtils.damp(_camCurrentLook.y, _camGoalLook.y, followLambda + 2, dt);
-    _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _camGoalLook.z, followLambda + 2, dt);
+  private updateCamera(dt: number, dynamicFov: boolean): void {
+    if (!this.track || !this.playerRig) return;
+    this.computeCameraGoals();
+
+    if (this.cameraMode === 'cockpit' || this.cameraMode === 'hood') {
+      // Lock mounted cameras directly to chassis with zero lag so high speed never pushes camera into seat/engine
+      _camCurrentPos.copy(_camGoalPos);
+      _camCurrentLook.copy(_camGoalLook);
+    } else {
+      const followLambda = 11.5;
+      _camCurrentPos.x = THREE.MathUtils.damp(_camCurrentPos.x, _camGoalPos.x, followLambda, dt);
+      _camCurrentPos.y = THREE.MathUtils.damp(_camCurrentPos.y, _camGoalPos.y, followLambda, dt);
+      _camCurrentPos.z = THREE.MathUtils.damp(_camCurrentPos.z, _camGoalPos.z, followLambda, dt);
+
+      _camCurrentLook.x = THREE.MathUtils.damp(_camCurrentLook.x, _camGoalLook.x, followLambda + 2, dt);
+      _camCurrentLook.y = THREE.MathUtils.damp(_camCurrentLook.y, _camGoalLook.y, followLambda + 2, dt);
+      _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _camGoalLook.z, followLambda + 2, dt);
+    }
 
     // Subtle impact screen shake
     if (this.shakeIntensity > 0.005) {
@@ -1708,14 +2185,31 @@ export class ApexGameEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
+    if (this.orientationTimer !== null) {
+      window.clearTimeout(this.orientationTimer);
+      this.orientationTimer = null;
+    }
     window.removeEventListener('keydown', this.keyDownHandler);
     window.removeEventListener('keyup', this.keyUpHandler);
     window.removeEventListener('resize', this.resizeHandler);
+    window.removeEventListener('orientationchange', this.orientationHandler);
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
     this.renderer.domElement.removeEventListener('webglcontextlost', this.contextLostHandler);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.contextRestoredHandler);
     this.audio.pauseLoops();
     this.orbitControls.dispose();
     this.clearRivals();
+    if (this.driverRig) {
+      this.driverRig.dispose();
+      this.driverRig = null;
+    }
+    if (this.doorHingeRig) {
+      this.doorHingeRig.dispose();
+      this.doorHingeRig = null;
+    }
     if (this.track) this.track.dispose();
     if (this.playerRig) this.playerRig.dispose();
     this.particleMesh.geometry.dispose();

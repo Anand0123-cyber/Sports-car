@@ -8,9 +8,10 @@ import {
   Play,
   Plus,
   Settings,
+  UserRound,
   Wrench,
 } from 'lucide-react';
-import { CAR_SPECS, SaveData } from '../game/types';
+import { CAR_SPECS, DRIVER_SPECS, DriverId, SaveData } from '../game/types';
 import { AdSlot } from './AdSlot';
 
 interface HomeFrontPageProps {
@@ -18,6 +19,8 @@ interface HomeFrontPageProps {
   onOpenSettings: () => void;
   onOpenStore: (tab: 'featured' | 'diamonds' | 'credits') => void;
   onOpenGarage: () => void;
+  onOpenDrivers: () => void;
+  onSelectDriver: (driverId: DriverId) => void;
   onClaimFreeReward: () => void;
   onDriveNow: () => void;
   onOrbitShowroom?: (deltaRadians: number) => void;
@@ -36,6 +39,8 @@ export function HomeFrontPage({
   onOpenSettings,
   onOpenStore,
   onOpenGarage,
+  onOpenDrivers,
+  onSelectDriver,
   onClaimFreeReward,
   onDriveNow,
   onOrbitShowroom,
@@ -64,6 +69,7 @@ export function HomeFrontPage({
 
   const ownedCount = save.unlockedCars.length;
   const totalCars = CAR_SPECS.length;
+  const activeDriver = DRIVER_SPECS.find((d) => d.id === save.selectedDriver) ?? DRIVER_SPECS[0];
   const xpPct = Math.min(100, Math.max(0, (save.xp / 100) * 100));
 
   const vipSlides = [
@@ -111,20 +117,35 @@ export function HomeFrontPage({
       <div className="flex items-start justify-between gap-4">
         {/* Left Column: Header bar + Free Reward + Go Ad-Free */}
         <div className="flex flex-col items-start gap-2.5 sm:gap-3">
-          {/* Angled top-left HOME bar */}
-          <div className="pointer-events-auto flex items-center gap-2.5 rounded-lg bg-[#090d12]/88 border border-white/12 px-2.5 py-1.5">
+          {/* Angled top-left HOME bar + Drivers quick trigger */}
+          <div className="pointer-events-auto flex items-center gap-2">
+            <div className="flex items-center gap-2.5 rounded-lg bg-[#090d12]/88 border border-white/12 px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Settings"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+              <div className="h-4 w-px bg-white/15" />
+              <span className="font-display italic text-base sm:text-lg font-bold tracking-wider text-white pr-2">
+                Home
+              </span>
+            </div>
+
             <button
               type="button"
-              onClick={onOpenSettings}
-              aria-label="Settings"
-              className="flex h-8 w-8 items-center justify-center rounded-md text-zinc-200 transition-colors hover:bg-white/10 hover:text-white cursor-pointer"
+              onClick={onOpenDrivers}
+              className="flex items-center gap-2 rounded-lg border border-sky-400/40 bg-[#090d12]/88 px-3 py-2 text-left text-white transition-colors hover:border-sky-300 hover:bg-sky-950/80 cursor-pointer"
             >
-              <Settings className="h-4 w-4" />
+              <UserRound className="h-4 w-4 text-sky-400 shrink-0" />
+              <div className="leading-tight hidden sm:block">
+                <div className="text-[9px] font-bold tracking-wider text-sky-300 uppercase">Driver</div>
+                <div className="font-display text-xs font-bold text-white">{activeDriver.role}</div>
+              </div>
+              <span className="sm:hidden font-display text-xs font-bold">Driver</span>
             </button>
-            <div className="h-4 w-px bg-white/15" />
-            <span className="font-display italic text-base sm:text-lg font-bold tracking-wider text-white pr-2">
-              Home
-            </span>
           </div>
 
           {/* Free Reward Banner */}
@@ -245,8 +266,57 @@ export function HomeFrontPage({
         </div>
       </div>
 
-      {/* BOTTOM SECTION: Iconic 3-Card Action Row + Optional Non-Intrusive Ad Strip */}
+      {/* BOTTOM SECTION: Live Front-Page Driver Selector + Iconic 3-Card Action Row */}
       <div className="mx-auto w-full max-w-[1280px] flex flex-col gap-2">
+        {/* Sleek Front-Page Driver Selector Panel (updates live 3D driver beside the car door!) */}
+        <div className="pointer-events-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#090d14]/86 px-3 py-2 text-white">
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 sm:pb-0">
+            <span className="hidden md:inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-sky-300 pr-1 shrink-0">
+              <UserRound className="h-3.5 w-3.5" />
+              Driver
+            </span>
+            {DRIVER_SPECS.map((d) => {
+              const active = save.selectedDriver === d.id;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => onSelectDriver(d.id)}
+                  className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-all whitespace-nowrap cursor-pointer shrink-0 ${
+                    active
+                      ? 'border-sky-400 bg-sky-500/22 text-white'
+                      : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="h-3 w-3 rounded-full border border-white/50 shrink-0"
+                    style={{ backgroundColor: d.suitColor }}
+                  />
+                  <div className="leading-tight">
+                    <div className="text-[11px] font-bold">{d.name}</div>
+                    <div className="text-[9px] text-zinc-400">{d.role}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden sm:flex items-center gap-3 text-[10px] font-semibold shrink-0 pr-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-zinc-400">REF</span>
+              <span className="font-display text-xs text-sky-300 tabular-nums">{activeDriver.stats.reflex}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-zinc-400">CTL</span>
+              <span className="font-display text-xs text-amber-300 tabular-nums">{activeDriver.stats.control}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-zinc-400">FCS</span>
+              <span className="font-display text-xs text-emerald-300 tabular-nums">{activeDriver.stats.focus}</span>
+            </div>
+          </div>
+        </div>
+
         <div className="pointer-events-auto grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3.5">
           {/* Card 1: Unlock Pack / VIP Pass */}
           <button

@@ -4,7 +4,9 @@ import {
   CarUpgrades,
   DecalId,
   DEFAULT_CUSTOMIZATION,
+  DEFAULT_DRIVER_ID,
   DEFAULT_UPGRADES,
+  DriverId,
   PaintFinish,
   RimFinishId,
   SaveData,
@@ -25,6 +27,7 @@ export const DEFAULT_SAVE: SaveData = {
   lastRewardAt: 0,
   unlockedCars: ['veloce', 'stratos'],
   selectedCar: 'veloce',
+  selectedDriver: DEFAULT_DRIVER_ID,
   selectedPaint: 'cobalt',
   selectedTrack: 'amalfi',
   selectedMode: 'circuit',
@@ -97,6 +100,11 @@ export function loadSave(): SaveData {
       lastRewardAt: safeInt(parsed.lastRewardAt, 0),
       unlockedCars,
       selectedCar: parsed.selectedCar && unlockedCars.includes(parsed.selectedCar) ? parsed.selectedCar : 'veloce',
+      selectedDriver: (['pro_racer', 'street_driver', 'stunt_specialist'] as DriverId[]).includes(
+        parsed.selectedDriver as DriverId
+      )
+        ? (parsed.selectedDriver as DriverId)
+        : DEFAULT_DRIVER_ID,
       selectedPaint: typeof parsed.selectedPaint === 'string' ? parsed.selectedPaint : 'cobalt',
       selectedTrack: (['amalfi', 'alpine', 'tokyo'] as TrackId[]).includes(parsed.selectedTrack as TrackId)
         ? (parsed.selectedTrack as TrackId)

@@ -1014,6 +1014,73 @@ export class AudioManager {
   }
 
   /**
+   * Realistic metallic supercar door latch click (open) or cushioned door thud + latch (close).
+   * @param {boolean} opening
+   */
+  playDoorLatch(opening = true) {
+    if (!this.initialized || !this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const t = this.ctx.currentTime;
+
+    if (opening) {
+      // Crisp metallic handle click + unlatch release
+      const click = this.ctx.createBufferSource();
+      click.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1950, t);
+      bp.Q.value = 3.2;
+      const cg = this.ctx.createGain();
+      cg.gain.setValueAtTime(0.18, t);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      click.connect(bp);
+      bp.connect(cg);
+      cg.connect(this.sfxGain);
+      click.start(t);
+      click.stop(t + 0.07);
+
+      const clunk = this.ctx.createOscillator();
+      clunk.type = 'triangle';
+      clunk.frequency.setValueAtTime(165, t + 0.025);
+      clunk.frequency.exponentialRampToValueAtTime(72, t + 0.11);
+      const clg = this.ctx.createGain();
+      clg.gain.setValueAtTime(0.16, t + 0.025);
+      clg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      clunk.connect(clg);
+      clg.connect(this.sfxGain);
+      clunk.start(t + 0.025);
+      clunk.stop(t + 0.13);
+    } else {
+      // Solid cushioned supercar door slam thud + double latch click
+      const thud = this.ctx.createOscillator();
+      thud.type = 'sine';
+      thud.frequency.setValueAtTime(110, t);
+      thud.frequency.exponentialRampToValueAtTime(42, t + 0.16);
+      const tg = this.ctx.createGain();
+      tg.gain.setValueAtTime(0.32, t);
+      tg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      thud.connect(tg);
+      tg.connect(this.sfxGain);
+      thud.start(t);
+      thud.stop(t + 0.19);
+
+      const latch = this.ctx.createBufferSource();
+      latch.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400, t);
+      bp.Q.value = 2.4;
+      const lg = this.ctx.createGain();
+      lg.gain.setValueAtTime(0.14, t);
+      lg.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      latch.connect(bp);
+      bp.connect(lg);
+      lg.connect(this.sfxGain);
+      latch.start(t);
+      latch.stop(t + 0.08);
+    }
+  }
+
+  /**
    * @param {number} freq
    * @param {number} duration
    * @param {number} [volume=0.22]

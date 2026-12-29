@@ -7,6 +7,7 @@ import {
   CarId,
   CarUpgrades,
   ControlInput,
+  DriverId,
   FinishSummary,
   GameMode,
   GarageCameraPreset,
@@ -17,6 +18,7 @@ import {
 } from './game/types';
 import { HomeFrontPage } from './components/HomeFrontPage';
 import { GarageModal } from './components/GarageModal';
+import { DriverSelectModal } from './components/DriverSelectModal';
 import { StoreModal, StoreOffer, StoreTab } from './components/StoreModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Hud } from './components/Hud';
@@ -28,6 +30,8 @@ import {
   showRewardedAd,
 } from './game/monetization';
 import { audioManager } from './utils/AudioManager.js';
+import { CustomTreePackInfo } from './game/foliage';
+import { CustomBuildingPackInfo } from './game/buildings';
 
 initMonetizationBridge();
 
@@ -55,7 +59,10 @@ export default function App() {
   const [storeOpen, setStoreOpen] = useState(false);
   const [storeTab, setStoreTab] = useState<StoreTab>('featured');
   const [garageOpen, setGarageOpen] = useState(false);
+  const [driversOpen, setDriversOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [customTreePack, setCustomTreePack] = useState<CustomTreePackInfo | null>(null);
+  const [customBuildingPack, setCustomBuildingPack] = useState<CustomBuildingPackInfo | null>(null);
 
   useEffect(() => {
     const mq = window.matchMedia('(pointer: coarse)');
@@ -178,6 +185,7 @@ export default function App() {
           mode: initial.selectedMode,
           muted: initial.muted,
           volume: initial.volume,
+          driverId: initial.selectedDriver,
           customization: initial.customization,
           upgrades: initial.upgrades,
         }
@@ -267,6 +275,36 @@ export default function App() {
     [persistSave]
   );
 
+  const handleImportTreeGlb = useCallback(async (file: File): Promise<CustomTreePackInfo> => {
+    const engine = engineRef.current;
+    if (!engine) {
+      throw new Error('3D engine is still initializing. Please try again in a moment.');
+    }
+    const info = await engine.loadCustomTreePack(file);
+    setCustomTreePack(info);
+    return info;
+  }, []);
+
+  const handleResetTrees = useCallback(() => {
+    engineRef.current?.resetDefaultTrees();
+    setCustomTreePack(null);
+  }, []);
+
+  const handleImportBuildingGlb = useCallback(async (file: File): Promise<CustomBuildingPackInfo> => {
+    const engine = engineRef.current;
+    if (!engine) {
+      throw new Error('3D engine is still initializing. Please try again in a moment.');
+    }
+    const info = await engine.loadCustomBuildingPack(file);
+    setCustomBuildingPack(info);
+    return info;
+  }, []);
+
+  const handleResetBuildings = useCallback(() => {
+    engineRef.current?.resetDefaultBuildings();
+    setCustomBuildingPack(null);
+  }, []);
+
   const handleClaimFreeReward = useCallback(() => {
     audioManager.unlock();
     void showRewardedAd().then((rewarded) => {
@@ -330,6 +368,7 @@ export default function App() {
   const handleResetProgress = useCallback(() => {
     persistSave(() => ({ ...DEFAULT_SAVE }));
     engineRef.current?.setNitroLevel(DEFAULT_SAVE.nitroLevel);
+    engineRef.current?.setDriver(DEFAULT_SAVE.selectedDriver);
     engineRef.current?.setCustomization(DEFAULT_SAVE.customization);
     engineRef.current?.setUpgrades(DEFAULT_SAVE.upgrades);
     engineRef.current?.setSelection({
@@ -340,9 +379,30 @@ export default function App() {
     });
   }, [persistSave]);
 
+  const handleSelectDriver = useCallback(
+    (driverId: DriverId) => {
+      audioManager.unlock();
+      audioManager.playUiClick();
+      persistSave((s) => ({ ...s, selectedDriver: driverId }));
+      engineRef.current?.setDriver(driverId);
+    },
+    [persistSave]
+  );
+
+  const handleOpenDrivers = useCallback(() => {
+    audioManager.unlock();
+    audioManager.playUiClick();
+    setStoreOpen(false);
+    setSettingsOpen(false);
+    setGarageOpen(false);
+    engineRef.current?.setGarageOpen(false);
+    setDriversOpen(true);
+  }, []);
+
   const handleOpenStore = useCallback((tab: StoreTab) => {
     setStoreTab(tab);
     setGarageOpen(false);
+    setDriversOpen(false);
     engineRef.current?.setGarageOpen(false);
     setSettingsOpen(false);
     setStoreOpen(true);
@@ -352,6 +412,7 @@ export default function App() {
     audioManager.unlock();
     audioManager.playUiClick();
     setStoreOpen(false);
+    setDriversOpen(false);
     setSettingsOpen(false);
     setGarageOpen(true);
     engineRef.current?.setGarageOpen(true);
@@ -409,10 +470,16 @@ export default function App() {
   const handlePlay = useCallback(() => {
     setStoreOpen(false);
     setGarageOpen(false);
+    setDriversOpen(false);
     engineRef.current?.setGarageOpen(false);
     setSettingsOpen(false);
     setFinishSummary(null);
-    engineRef.current?.startRace();
+    engineRef.current?.startRace(false);
+  }, []);
+
+  const handleRestartRace = useCallback(() => {
+    setFinishSummary(null);
+    engineRef.current?.startRace(true);
   }, []);
 
   const handleReturnToMenu = useCallback(() => {
@@ -448,7 +515,7 @@ export default function App() {
   const phase = hud?.phase ?? 'menu';
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-zinc-950">
+    <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-zinc-950">
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
 
       {contextLost && (
@@ -484,16 +551,38 @@ export default function App() {
         </div>
       )}
 
-      {phase === 'menu' && !garageOpen && (
+      {phase === 'menu' && !garageOpen && !driversOpen && (
         <HomeFrontPage
           save={save}
           onOpenSettings={handleOpenSettings}
           onOpenStore={handleOpenStore}
           onOpenGarage={handleOpenGarage}
+          onOpenDrivers={handleOpenDrivers}
+          onSelectDriver={handleSelectDriver}
           onClaimFreeReward={handleClaimFreeReward}
           onDriveNow={handlePlay}
           onOrbitShowroom={handleOrbitShowroom}
           onShowroomDragState={handleShowroomDragState}
+        />
+      )}
+
+      {phase === 'entering' && (
+        <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
+          <div className="h-[8vh] max-h-14 bg-gradient-to-b from-black/85 to-transparent" />
+          <div className="h-[11vh] max-h-20 bg-gradient-to-t from-black/90 to-transparent flex items-center justify-center px-4 pb-3">
+            <div className="font-display italic text-sm sm:text-base font-bold tracking-widest text-amber-300 uppercase">
+              Entering Cockpit…
+            </div>
+          </div>
+        </div>
+      )}
+
+      {phase === 'menu' && driversOpen && (
+        <DriverSelectModal
+          selectedDriver={save.selectedDriver}
+          onSelectDriver={handleSelectDriver}
+          onClose={() => setDriversOpen(false)}
+          onDriveNow={handlePlay}
         />
       )}
 
@@ -504,12 +593,14 @@ export default function App() {
           onSelectMode={handleSelectMode}
           onSelectCar={handleSelectCar}
           onUnlockCar={handleUnlockCar}
+          onSelectDriver={handleSelectDriver}
           onSelectPaint={handleSelectPaint}
           onSelectTrack={handleSelectTrack}
           onUpdateCustomization={handleUpdateCustomization}
           onPurchaseUpgrade={handlePurchaseUpgrade}
           onCameraPreset={handleGarageCameraPreset}
           onToggleMute={handleToggleMute}
+          onOpenSettings={handleOpenSettings}
           onWatchAdCoins={handleClaimFreeReward}
           onDriveNow={handlePlay}
         />
@@ -529,6 +620,12 @@ export default function App() {
       {settingsOpen && (
         <SettingsModal
           save={save}
+          customTreePack={customTreePack}
+          onImportTreeGlb={handleImportTreeGlb}
+          onResetTrees={handleResetTrees}
+          customBuildingPack={customBuildingPack}
+          onImportBuildingGlb={handleImportBuildingGlb}
+          onResetBuildings={handleResetBuildings}
           onToggleMute={handleToggleMute}
           onResetProgress={handleResetProgress}
           onClose={() => setSettingsOpen(false)}
@@ -543,7 +640,7 @@ export default function App() {
           onCycleCamera={handleCycleCamera}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
-          onRestart={handlePlay}
+          onRestart={handleRestartRace}
           onMenu={handleReturnToMenu}
           onTouchInput={handleTouchInput}
         />
@@ -553,7 +650,7 @@ export default function App() {
         <FinishModal
           summary={finishSummary}
           adFree={save.adFree}
-          onRaceAgain={handlePlay}
+          onRaceAgain={handleRestartRace}
           onReturnToGarage={handleReturnToMenu}
         />
       )}

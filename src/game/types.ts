@@ -1,8 +1,34 @@
 export type GameMode = 'circuit' | 'highway';
-export type GamePhase = 'menu' | 'countdown' | 'racing' | 'paused' | 'finished';
+export type GamePhase = 'menu' | 'entering' | 'countdown' | 'racing' | 'paused' | 'finished';
 export type TrackId = 'amalfi' | 'alpine' | 'tokyo';
 export type CarId = 'veloce' | 'stratos' | 'hyperion';
-export type CameraMode = 'chase' | 'hood' | 'far';
+export type CameraMode = 'chase' | 'cockpit' | 'hood' | 'far';
+export type DriverId = 'pro_racer' | 'street_driver' | 'stunt_specialist';
+
+export interface DriverSpec {
+  id: DriverId;
+  name: string;
+  role: string;
+  tagline: string;
+  modelUrl: string;
+  suitColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  helmetColor: string;
+  visorColor: string;
+  skinTone: string;
+  hairColor: string;
+  gloveColor: string;
+  bootColor: string;
+  helmetStyle: 'aero_full' | 'open_goggles' | 'endurance_gold';
+  fabricStyle: 'fia_quilted' | 'leather' | 'gt_weave';
+  hasHelmet: boolean;
+  stats: {
+    reflex: number;
+    control: number;
+    focus: number;
+  };
+}
 
 export interface PaintSwatch {
   id: string;
@@ -142,6 +168,71 @@ export const DEFAULT_UPGRADES: CarUpgrades = {
   handling: 1,
   nitro: 1,
 };
+
+export const DRIVER_SPECS: DriverSpec[] = [
+  {
+    id: 'pro_racer',
+    name: 'Alex Vance',
+    role: 'Pro Formula Racer',
+    tagline: 'White/Red FIA racing suit, glossy aero helmet & dark tinted visor',
+    modelUrl: 'https://threejs.org/examples/models/gltf/Soldier.glb',
+    suitColor: '#f1f5f9',
+    secondaryColor: '#dc2626',
+    accentColor: '#991b1b',
+    helmetColor: '#f8fafc',
+    visorColor: '#090d16',
+    skinTone: '#e0b090',
+    hairColor: '#291e17',
+    gloveColor: '#dc2626',
+    bootColor: '#b91c1c',
+    helmetStyle: 'aero_full',
+    fabricStyle: 'fia_quilted',
+    hasHelmet: true,
+    stats: { reflex: 97, control: 95, focus: 94 },
+  },
+  {
+    id: 'street_driver',
+    name: 'Maya Lin',
+    role: 'Street Drift Specialist',
+    tagline: 'Black leather racing jacket, tactical gloves & open-face carbon helmet with goggles',
+    modelUrl: 'https://threejs.org/examples/models/gltf/Michelle.glb',
+    suitColor: '#18181b',
+    secondaryColor: '#27272a',
+    accentColor: '#f59e0b',
+    helmetColor: '#1f2937',
+    visorColor: '#0284c7',
+    skinTone: '#e7bea0',
+    hairColor: '#111318',
+    gloveColor: '#1c1917',
+    bootColor: '#18181b',
+    helmetStyle: 'open_goggles',
+    fabricStyle: 'leather',
+    hasHelmet: true,
+    stats: { reflex: 94, control: 98, focus: 90 },
+  },
+  {
+    id: 'stunt_specialist',
+    name: 'Marcus Cole',
+    role: 'GT Endurance Champion',
+    tagline: 'Navy/Gold endurance racing suit & metallic visor helmet',
+    modelUrl: 'https://threejs.org/examples/models/gltf/Soldier.glb',
+    suitColor: '#172554',
+    secondaryColor: '#eab308',
+    accentColor: '#f59e0b',
+    helmetColor: '#0f172a',
+    visorColor: '#eab308',
+    skinTone: '#b07b57',
+    hairColor: '#181412',
+    gloveColor: '#1e3a8a',
+    bootColor: '#0f172a',
+    helmetStyle: 'endurance_gold',
+    fabricStyle: 'gt_weave',
+    hasHelmet: true,
+    stats: { reflex: 93, control: 94, focus: 98 },
+  },
+];
+
+export const DEFAULT_DRIVER_ID: DriverId = 'pro_racer';
 
 export const PAINT_SWATCHES: PaintSwatch[] = [
   { id: 'metallic_red', label: 'Metallic Red', hex: '#dc2626', metalness: 0.9, roughness: 0.15, clearcoat: 1.0 },
@@ -347,6 +438,7 @@ export interface SaveData {
   lastRewardAt: number;
   unlockedCars: CarId[];
   selectedCar: CarId;
+  selectedDriver: DriverId;
   selectedPaint: string;
   selectedTrack: TrackId;
   selectedMode: GameMode;

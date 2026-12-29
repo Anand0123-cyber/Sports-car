@@ -1,6 +1,4 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import {
   CarCustomization,
@@ -15,15 +13,17 @@ import {
   createUnderglowTexture,
   LiveryTextures,
 } from './livery';
+import {
+  assetManager,
+  DRACO_DECODER_URL,
+  VEHICLE_URLS,
+} from './AssetManager';
 
 export type PlayerModelKind = 'bugatti' | 'ferrari';
 
-export const BUGATTI_GLB_URL =
-  'https://cdn.jsdelivr.net/gh/Anand0123-cyber/Bugaati@main/bugatti_eb110_super_sport_1992_by_alex.ka.%20(1).glb';
-export const FERRARI_GLB_URL =
-  'https://cdn.jsdelivr.net/gh/mrdoob/three.js@dev/examples/models/gltf/ferrari.glb';
-export const DRACO_DECODER_PATH =
-  'https://www.gstatic.com/draco/versioned/decoders/1.5.6/';
+export const BUGATTI_GLB_URL = VEHICLE_URLS.bugatti[0];
+export const FERRARI_GLB_URL = VEHICLE_URLS.ferrari[0];
+export const DRACO_DECODER_PATH = DRACO_DECODER_URL;
 
 export const RACE_CAR_WIDTH = 2.4;
 export const SHOWROOM_BUGATTI_WIDTH = 2.8;
@@ -70,6 +70,10 @@ export interface SupercarRig {
   tailLightMat: THREE.MeshStandardMaterial;
   wheels: THREE.Object3D[];
   frontSteerPivots: THREE.Group[];
+  steeringWheelMesh: THREE.Object3D | null;
+  steeringRestQuat: THREE.Quaternion | null;
+  discreteLeftDoorMesh: THREE.Object3D | null;
+  leftDoorPivot: THREE.Group | null;
   nitroFlames: THREE.Mesh[];
   headlightBeams: THREE.SpotLight[];
   underglowPlane: THREE.Mesh | null;
@@ -111,37 +115,20 @@ export function loadCarModelTemplate(
     return existing;
   }
 
-  const url = kind === 'ferrari' ? FERRARI_GLB_URL : BUGATTI_GLB_URL;
-
-  const promise = new Promise<THREE.Group>((resolve, reject) => {
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
-
-    const gltfLoader = new GLTFLoader();
-    gltfLoader.setDRACOLoader(dracoLoader);
-
-    gltfLoader.load(
-      url,
-      (gltf) => {
-        cachedTemplates[kind] = gltf.scene;
-        delete pendingLoads[kind];
-        onProgress?.(100);
-        dracoLoader.dispose();
-        resolve(gltf.scene);
-      },
-      (xhr) => {
-        if (xhr.lengthComputable && xhr.total > 0) {
-          onProgress?.(Math.min(99, Math.round((xhr.loaded / xhr.total) * 100)));
-        }
-      },
-      (err) => {
-        delete pendingLoads[kind];
-        dracoLoader.dispose();
-        const label = getPlayerModelLabel(kind);
-        reject(err instanceof Error ? err : new Error(`Failed to load ${label} .glb model`));
-      }
-    );
-  });
+  const urls = kind === 'ferrari' ? VEHICLE_URLS.ferrari : VEHICLE_URLS.bugatti;
+  const promise = assetManager
+    .loadGltfWithFallback(urls, onProgress)
+    .then((gltf) => {
+      cachedTemplates[kind] = gltf.scene;
+      delete pendingLoads[kind];
+      onProgress?.(100);
+      return gltf.scene;
+    })
+    .catch((err) => {
+      delete pendingLoads[kind];
+      const label = getPlayerModelLabel(kind);
+      throw err instanceof Error ? err : new Error(`Failed to load ${label} .glb model`);
+    });
 
   pendingLoads[kind] = promise;
   return promise;
@@ -239,20 +226,20 @@ export function createEmptyCarRig(
   const bodyPaintMat = trackMat(
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(paint.hex),
-      metalness: isOpponent ? 0.9 : 0.85,
+      metalness: 0.85,
       roughness: 0.22,
-      clearcoat: 1.0,
+      clearcoat: 0.9,
       clearcoatRoughness: 0.1,
-      envMapIntensity: isOpponent ? 1.4 : 0.55,
+      envMapIntensity: isOpponent ? 0.65 : 0.68,
     })
   );
 
   const tailLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xdc2626,
-      emissive: 0xef4444,
-      emissiveIntensity: isNight ? 2.4 : 1.1,
-      roughness: 0.16,
+      emissive: 0xdc2626,
+      emissiveIntensity: isNight ? 1.45 : 0.85,
+      roughness: 0.2,
     })
   );
 
@@ -365,6 +352,10 @@ export function createEmptyCarRig(
     tailLightMat,
     wheels: [],
     frontSteerPivots: [],
+    steeringWheelMesh: null,
+    steeringRestQuat: null,
+    discreteLeftDoorMesh: null,
+    leftDoorPivot: null,
     nitroFlames,
     headlightBeams,
     underglowPlane,
@@ -489,6 +480,262 @@ function createVisualModMeshes(
 }
 
 /**
+ * Physically detaches the driver-side door triangles from fused supercar body/glass/trim
+ * meshes and attaches them to a front A-pillar `leftDoorPivot` group (`rotation.y = -1.05`
+ * swings the door wide open outward to `-X`).
+ * Leaves a real open doorway into the cockpit while keeping paint color & clearcoat synced!
+ */
+function createHingedLeftDoor(
+  wrapper: THREE.Group,
+  model: THREE.Object3D,
+  bounds: THREE.Box3,
+  centerOffset: THREE.Vector3,
+  rig: SupercarRig,
+  doorPaintMats: Array<THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial>
+): { pivot: THREE.Group; dispose: () => void } {
+  const localDisposables: Array<{ dispose: () => void }> = [];
+  wrapper.updateMatrixWorld(true);
+
+  const size = new THREE.Vector3();
+  bounds.getSize(size);
+  const minZDoor = -size.z * 0.16;
+  const maxZDoor = size.z * 0.14;
+  const minYDoor = size.y * 0.16;
+  const maxYDoor = size.y * 0.72;
+  const minXDoor = -size.x * 0.56;
+  // Tightened outward (≈ -0.77 on a 2.4m-wide car) to exclude interior spikes & seat bolsters
+  const maxXDoor = -size.x * 0.32;
+
+  // Front A-pillar hinge anchored so negative Y rotation (-60°) swings outward to -X
+  const hingePos = new THREE.Vector3(-size.x * 0.43, size.y * 0.40, minZDoor);
+
+  const pivot = new THREE.Group();
+  pivot.name = 'leftDoorPivot';
+  pivot.position.copy(hingePos);
+  wrapper.add(pivot);
+
+  const invWrapper = new THREE.Matrix4().copy(wrapper.matrixWorld).invert();
+  const invWrapperNorm = new THREE.Matrix3();
+  const meshToWrapper = new THREE.Matrix4();
+  const meshToPivot = new THREE.Matrix4();
+
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+  const na = new THREE.Vector3();
+  const nb = new THREE.Vector3();
+  const nc = new THREE.Vector3();
+
+  let extractedDoorMeshCount = 0;
+
+  // Collect candidate meshes first so we never mutate traversal order
+  const candidates: THREE.Mesh[] = [];
+  model.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.visible || !obj.geometry) return;
+    const ln = (obj.name || '').toLowerCase();
+    // Skip wheels, tires, brakes, interior seats, lights
+    if (
+      ln.includes('wheel') ||
+      ln.includes('tire') ||
+      ln.includes('rim') ||
+      ln.includes('brake') ||
+      ln.includes('caliper') ||
+      ln.includes('seat') ||
+      ln.includes('steering') ||
+      ln.includes('light') ||
+      ln.includes('grill')
+    ) {
+      return;
+    }
+    candidates.push(obj);
+  });
+
+  // Shared cloned double-sided paint material synced with Garage paint customization
+  const doorBodyPaintMat = rig.bodyPaintMat.clone();
+  doorBodyPaintMat.side = THREE.DoubleSide;
+  localDisposables.push(doorBodyPaintMat);
+  doorPaintMats.push(doorBodyPaintMat);
+
+  for (const mesh of candidates) {
+    const geom = mesh.geometry as THREE.BufferGeometry;
+    const posAttr = geom.getAttribute('position');
+    if (!posAttr || posAttr.count < 3) continue;
+
+    // Work on a cloned non-indexed copy so the cached GLB template is NEVER mutated
+    const nonIdx = geom.index ? geom.toNonIndexed() : geom.clone();
+    const p = nonIdx.getAttribute('position');
+    const n = nonIdx.getAttribute('normal');
+    const uv = nonIdx.getAttribute('uv');
+    const uvCount = uv ? uv.itemSize : 0;
+
+    meshToWrapper.multiplyMatrices(invWrapper, mesh.matrixWorld);
+    meshToPivot.copy(meshToWrapper);
+    // Shift vertices into hinge-local space (so door rotates around the A-pillar cleanly)
+    const offsetMat = new THREE.Matrix4().makeTranslation(-hingePos.x, -hingePos.y, -hingePos.z);
+    meshToPivot.premultiply(offsetMat);
+    invWrapperNorm.getNormalMatrix(meshToPivot);
+
+    const doorPos: number[] = [];
+    const doorNorm: number[] = [];
+    const doorUv: number[] = [];
+    const bodyPos: number[] = [];
+    const bodyNorm: number[] = [];
+    const bodyUv: number[] = [];
+
+    for (let i = 0; i < p.count; i += 3) {
+      va.fromBufferAttribute(p, i).applyMatrix4(meshToWrapper);
+      vb.fromBufferAttribute(p, i + 1).applyMatrix4(meshToWrapper);
+      vc.fromBufferAttribute(p, i + 2).applyMatrix4(meshToWrapper);
+
+      const cx = (va.x + vb.x + vc.x) / 3;
+      const cy = (va.y + vb.y + vc.y) / 3;
+      const cz = (va.z + vb.z + vc.z) / 3;
+
+      const innerLimit = maxXDoor + 0.04;
+      const inDoor =
+        cx >= minXDoor &&
+        cx <= maxXDoor &&
+        va.x <= innerLimit &&
+        vb.x <= innerLimit &&
+        vc.x <= innerLimit &&
+        cy >= minYDoor &&
+        cy <= maxYDoor &&
+        cz >= minZDoor &&
+        cz <= maxZDoor;
+
+      if (inDoor) {
+        doorPos.push(
+          va.x - hingePos.x, va.y - hingePos.y, va.z - hingePos.z,
+          vb.x - hingePos.x, vb.y - hingePos.y, vb.z - hingePos.z,
+          vc.x - hingePos.x, vc.y - hingePos.y, vc.z - hingePos.z
+        );
+        if (n) {
+          na.fromBufferAttribute(n, i).applyMatrix3(invWrapperNorm).normalize();
+          nb.fromBufferAttribute(n, i + 1).applyMatrix3(invWrapperNorm).normalize();
+          nc.fromBufferAttribute(n, i + 2).applyMatrix3(invWrapperNorm).normalize();
+          doorNorm.push(na.x, na.y, na.z, nb.x, nb.y, nb.z, nc.x, nc.y, nc.z);
+        }
+        if (uv && uvCount === 2) {
+          doorUv.push(
+            uv.getX(i), uv.getY(i),
+            uv.getX(i + 1), uv.getY(i + 1),
+            uv.getX(i + 2), uv.getY(i + 2)
+          );
+        }
+      } else {
+        for (let k = 0; k < 3; k++) {
+          bodyPos.push(p.getX(i + k), p.getY(i + k), p.getZ(i + k));
+          if (n) bodyNorm.push(n.getX(i + k), n.getY(i + k), n.getZ(i + k));
+          if (uv && uvCount === 2) bodyUv.push(uv.getX(i + k), uv.getY(i + k));
+        }
+      }
+    }
+
+    // Only cut if at least 6 triangles belong to this driver-side door section
+    if (doorPos.length >= 18) {
+      const bodyGeo = new THREE.BufferGeometry();
+      bodyGeo.setAttribute('position', new THREE.Float32BufferAttribute(bodyPos, 3));
+      if (bodyNorm.length === bodyPos.length) {
+        bodyGeo.setAttribute('normal', new THREE.Float32BufferAttribute(bodyNorm, 3));
+      } else {
+        bodyGeo.computeVertexNormals();
+      }
+      if (bodyUv.length > 0) {
+        bodyGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bodyUv, 2));
+      }
+      localDisposables.push(bodyGeo);
+      mesh.geometry = bodyGeo;
+
+      const doorGeo = new THREE.BufferGeometry();
+      doorGeo.setAttribute('position', new THREE.Float32BufferAttribute(doorPos, 3));
+      if (doorNorm.length === doorPos.length) {
+        doorGeo.setAttribute('normal', new THREE.Float32BufferAttribute(doorNorm, 3));
+      } else {
+        doorGeo.computeVertexNormals();
+      }
+      if (doorUv.length > 0) {
+        doorGeo.setAttribute('uv', new THREE.Float32BufferAttribute(doorUv, 2));
+      }
+      localDisposables.push(doorGeo);
+
+      let doorMat: THREE.Material;
+      const origMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+      if (origMat === rig.bodyPaintMat) {
+        doorMat = doorBodyPaintMat;
+      } else {
+        const cloned = origMat.clone();
+        cloned.side = THREE.DoubleSide;
+        localDisposables.push(cloned);
+        if (
+          cloned instanceof THREE.MeshStandardMaterial ||
+          cloned instanceof THREE.MeshPhysicalMaterial
+        ) {
+          const mn = (cloned.name || '').toLowerCase();
+          if (mn.includes('bugatti_eb110ss_by_alex_ka') || mn.includes('body')) {
+            doorPaintMats.push(cloned);
+          }
+        }
+        doorMat = cloned;
+      }
+
+      const doorPart = new THREE.Mesh(doorGeo, doorMat);
+      doorPart.name = `hinged_door_part_${mesh.name}`;
+      doorPart.castShadow = true;
+      doorPart.receiveShadow = true;
+      pivot.add(doorPart);
+      extractedDoorMeshCount++;
+    }
+
+    nonIdx.dispose();
+  }
+
+  // Add subtle matte carbon door sill liner & inner panel so the open doorway looks sculpted
+  const linerMat = new THREE.MeshStandardMaterial({
+    color: 0x0d1117,
+    metalness: 0.25,
+    roughness: 0.72,
+    side: THREE.DoubleSide,
+  });
+  localDisposables.push(linerMat);
+
+  const doorLen = maxZDoor - minZDoor;
+  const sillGeo = new THREE.BoxGeometry(0.16, 0.06, doorLen * 0.94);
+  localDisposables.push(sillGeo);
+  const sill = new THREE.Mesh(sillGeo, linerMat);
+  sill.position.set(-size.x * 0.36, minYDoor + 0.03, (minZDoor + maxZDoor) * 0.5);
+  wrapper.add(sill);
+
+  // Dark inner backing card mounted on the inside face of the hinged door
+  const innerCardGeo = new THREE.BoxGeometry(0.03, (maxYDoor - minYDoor) * 0.62, doorLen * 0.78);
+  localDisposables.push(innerCardGeo);
+  const innerCard = new THREE.Mesh(innerCardGeo, linerMat);
+  innerCard.position.set(0.02, -0.05, doorLen * 0.48);
+  pivot.add(innerCard);
+
+  // Sculpted clearcoat fallback door panel ONLY if no GLB triangles fell inside the cut zone
+  if (extractedDoorMeshCount === 0) {
+    const panelGeo = new THREE.BoxGeometry(0.08, (maxYDoor - minYDoor) * 0.78, doorLen * 0.95);
+    localDisposables.push(panelGeo);
+    const panel = new THREE.Mesh(panelGeo, doorBodyPaintMat);
+    panel.position.set(-0.02, 0.0, doorLen * 0.48);
+    panel.castShadow = true;
+    pivot.add(panel);
+  }
+
+  // Suppress unused warning on centerOffset kept for symmetric API signature
+  void centerOffset;
+
+  return {
+    pivot,
+    dispose: () => {
+      wrapper.remove(pivot);
+      wrapper.remove(sill);
+      localDisposables.forEach((d) => d.dispose());
+    },
+  };
+}
+
+/**
  * Applies full Garage customization: paint swatch, Glossy/Matte/Chrome finish,
  * dynamic HTML5 Canvas livery & DecalGeometry hood/roof badge, rim color,
  * neon underglow ground glow, GT rear spoiler, and roof scoop.
@@ -519,11 +766,11 @@ export function applyCustomizationToRig(
     mat.roughness = finish.roughness;
     mat.envMapIntensity =
       rig.attachedKind === 'bugatti'
-        ? finish.envMapIntensity
-        : Math.max(finish.envMapIntensity, custom.paintFinish === 'matte' ? 0.45 : 1.15);
+        ? Math.min(finish.envMapIntensity, 0.75)
+        : Math.min(finish.envMapIntensity, custom.paintFinish === 'matte' ? 0.45 : 0.85);
     if (mat instanceof THREE.MeshPhysicalMaterial) {
       mat.clearcoat = finish.clearcoat;
-      mat.clearcoatRoughness = custom.paintFinish === 'chrome' ? 0.03 : 0.08;
+      mat.clearcoatRoughness = custom.paintFinish === 'chrome' ? 0.04 : 0.1;
     }
     if (isBodyMain) {
       mat.needsUpdate = true;
@@ -542,7 +789,7 @@ export function applyCustomizationToRig(
     rm.color.set(rimCfg.hex);
     rm.metalness = rimCfg.metalness;
     rm.roughness = rimCfg.roughness;
-    rm.envMapIntensity = custom.rimFinish === 'matte_black' ? 0.35 : 1.1;
+    rm.envMapIntensity = custom.rimFinish === 'matte_black' ? 0.35 : 0.9;
     rm.needsUpdate = true;
   }
 
@@ -821,14 +1068,14 @@ function attachBugattiModel(
             : new THREE.Color(0x0b1220);
         const glass = new THREE.MeshPhysicalMaterial({
           name: rawMat.name,
-          color: baseColor.multiplyScalar(0.45),
-          metalness: 0.25,
-          roughness: 0.06,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.04,
-          envMapIntensity: 1.9,
+          color: baseColor.multiplyScalar(0.35),
+          metalness: 0.22,
+          roughness: 0.08,
+          clearcoat: 0.8,
+          clearcoatRoughness: 0.08,
+          envMapIntensity: 0.85,
           transparent: true,
-          opacity: 0.5,
+          opacity: 0.25,
           depthWrite: false,
         });
         instanceMaterials.push(glass);
@@ -972,9 +1219,18 @@ function attachBugattiModel(
   const mods = createVisualModMeshes(scaledBox, scaledCenter);
   wrapper.add(mods.spoilerGroup, mods.roofScoopGroup);
 
+  const allBugattiPaintMats = bugattiPaintMats.length > 0 ? [...bugattiPaintMats] : [rig.bodyPaintMat];
+  let doorCleanup: (() => void) | null = null;
+  rig.leftDoorPivot = null;
+  if (rig.nitroFlames.length > 0) {
+    const hinged = createHingedLeftDoor(wrapper, model, scaledBox, scaledCenter, rig, allBugattiPaintMats);
+    rig.leftDoorPivot = hinged.pivot;
+    doorCleanup = hinged.dispose;
+  }
+
   rig.wheels = foundWheels;
   rig.frontSteerPivots = [];
-  rig.paintMaterials = bugattiPaintMats.length > 0 ? bugattiPaintMats : [rig.bodyPaintMat];
+  rig.paintMaterials = allBugattiPaintMats;
   rig.rimMaterials = bugattiRimMats;
   rig.primaryBodyMesh = primaryBodyMesh;
   rig.spoilerGroup = mods.spoilerGroup;
@@ -990,6 +1246,7 @@ function attachBugattiModel(
   setRigTargetWidth(rig, targetWidth);
 
   return () => {
+    doorCleanup?.();
     mods.dispose();
     instanceMaterials.forEach((m) => m.dispose());
   };
@@ -1017,30 +1274,43 @@ function attachFerrariModel(
 
   const chromeRimMat = new THREE.MeshStandardMaterial({
     color: 0xe5e7eb,
-    metalness: 1.0,
-    roughness: 0.12,
-    envMapIntensity: 1.9,
+    metalness: 0.95,
+    roughness: 0.18,
+    envMapIntensity: 0.9,
   });
 
+  // Low-cost tinted cabin glass (zero extra full-scene transmission pass on mobile!)
   const tintedGlassMat = new THREE.MeshPhysicalMaterial({
+    name: 'cabin_tinted_glass',
     color: 0x0b1220,
-    metalness: 0.2,
-    roughness: 0.06,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
-    envMapIntensity: 1.8,
+    metalness: 0.22,
+    roughness: 0.08,
+    clearcoat: 0.8,
+    clearcoatRoughness: 0.08,
+    envMapIntensity: 0.85,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.25,
+    depthWrite: false,
+  });
+
+  const carbonTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x161922,
+    metalness: 0.85,
+    roughness: 0.25,
+    envMapIntensity: 1.2,
   });
 
   const targetWheelNames = ['wheel_fl', 'wheel_fr', 'wheel_rl', 'wheel_rr'];
   const targetRimNames = ['rim_fl', 'rim_fr', 'rim_rl', 'rim_rr'];
   const foundWheels = new Map<string, THREE.Object3D>();
+  let steeringWheelMesh: THREE.Object3D | null = null;
+  let discreteLeftDoorMesh: THREE.Object3D | null = null;
 
   model.traverse((obj) => {
     const lowerName = (obj.name || '').toLowerCase();
 
     if (obj instanceof THREE.Mesh) {
+      obj.frustumCulled = true;
       obj.castShadow = castShadows;
       obj.receiveShadow = true;
 
@@ -1048,9 +1318,31 @@ function attachFerrariModel(
         obj.material = rig.bodyPaintMat;
       } else if (targetRimNames.includes(lowerName)) {
         obj.material = chromeRimMat;
-      } else if (lowerName === 'glass' || lowerName.includes('window')) {
+      } else if (
+        lowerName.includes('glass') ||
+        lowerName.includes('window') ||
+        lowerName.includes('windshield') ||
+        getMaterialsArray(obj).some((m) => {
+          const mn = (m.name || '').toLowerCase();
+          return mn.includes('glass') || mn.includes('window') || mn.includes('windshield');
+        })
+      ) {
         obj.material = tintedGlassMat;
+      } else if (
+        lowerName === 'trim' ||
+        lowerName.includes('carbon') ||
+        lowerName.includes('diffuser') ||
+        lowerName.includes('spoiler')
+      ) {
+        obj.material = carbonTrimMat;
       }
+    }
+
+    if (!steeringWheelMesh && (lowerName.includes('steering_wheel') || lowerName === 'steering')) {
+      steeringWheelMesh = obj;
+    }
+    if (!discreteLeftDoorMesh && (lowerName === 'door_fl' || lowerName === 'door_l' || lowerName === 'left_door')) {
+      discreteLeftDoorMesh = obj;
     }
 
     if (targetWheelNames.includes(lowerName) && !foundWheels.has(lowerName)) {
@@ -1104,9 +1396,24 @@ function attachFerrariModel(
     }
   });
 
+  // Physically detach driver-side door onto front A-pillar hinge for the PLAYER Ferrari
+  const allFerrariPaintMats: Array<THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial> = [rig.bodyPaintMat];
+  let doorCleanup: (() => void) | null = null;
+  rig.leftDoorPivot = null;
+  if (rig.nitroFlames.length > 0) {
+    const hinged = createHingedLeftDoor(wrapper, model, scaledBox, scaledCenter, rig, allFerrariPaintMats);
+    rig.leftDoorPivot = hinged.pivot;
+    doorCleanup = hinged.dispose;
+  }
+
   rig.wheels = wheelMeshes;
   rig.frontSteerPivots = frontSteerPivots;
-  rig.paintMaterials = [rig.bodyPaintMat];
+  rig.steeringWheelMesh = steeringWheelMesh;
+  rig.steeringRestQuat = steeringWheelMesh
+    ? (steeringWheelMesh as THREE.Object3D).quaternion.clone()
+    : null;
+  rig.discreteLeftDoorMesh = discreteLeftDoorMesh;
+  rig.paintMaterials = allFerrariPaintMats;
   rig.rimMaterials = [chromeRimMat];
   rig.primaryBodyMesh = ferrariBodyMesh;
   rig.spoilerGroup = mods.spoilerGroup;
@@ -1126,9 +1433,11 @@ function attachFerrariModel(
   setRigTargetWidth(rig, targetWidth);
 
   return () => {
+    doorCleanup?.();
     mods.dispose();
     chromeRimMat.dispose();
     tintedGlassMat.dispose();
+    carbonTrimMat.dispose();
   };
 }
 
