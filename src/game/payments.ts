@@ -7,7 +7,7 @@ export const PAYMENT_DETAILS = {
   usdtTrc20: 'TEs79UzcqNMBY1pGyPYoxu2UysYbTjad7V',
   usdtBep20: '0x6ecb2d07aa2440d5786ad5aaff704990038f0c14',
   screenshotWebhookUrl:
-    'https://script.google.com/macros/s/AKfycbwh9z2RrH8zAhxtfStmcLpJF6TISihyQ5QyCbvRsDaJAHy6wQLivtZ65oPPB4024ZxE/exec',
+    'https://google.com',
 };
 
 export type PaymentMethod = 'UPI' | 'Crypto';
@@ -53,7 +53,6 @@ const REWARD_MAP: Record<string, { label: string; grants: UnlockCodeGrants }> = 
   NOADS: { label: 'Remove Ads Unlocked', grants: { adFree: true } },
 };
 
-// Official TRON Mainnet USDT contract address
 const TRON_USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
 
 export function generatePlayerId(): string {
@@ -76,13 +75,9 @@ export function buildUpiDeepLink(amountInr: number): string {
 }
 
 export function buildQrCodeUrl(data: string, size = 220): string {
-  return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
+  return `https://qrserver.com{size}x${size}&data=${encodeURIComponent(data)}`;
 }
 
-/**
- * Resizes and compresses an uploaded image on an HTML <canvas>
- * (max width 640px, JPEG quality 0.65) and returns a base64 data URL.
- */
 export function compressScreenshotToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -126,12 +121,6 @@ export function compressScreenshotToBase64(file: File): Promise<string> {
   });
 }
 
-/**
- * Sends payment proof JSON to the live Google Apps Script Telegram webhook URL.
- * On native Android/iOS (CapacitorHttp enabled), omits mode: "no-cors" so the
- * full POST body is forwarded and Apps Script redirects are followed cleanly.
- * On web browsers, keeps mode: "no-cors" to avoid CORS errors.
- */
 export async function submitPaymentProof(payload: PaymentProofPayload): Promise<void> {
   const isNative = Capacitor.isNativePlatform();
   const body = JSON.stringify({
@@ -175,10 +164,6 @@ interface TronScanTxResponse {
   trc20TransferInfo?: TronTransferEntry[];
 }
 
-/**
- * Verifies a TRC20 USDT transaction hash on TronScan API and ensures
- * it has not been used previously in localStorage.
- */
 export async function verifyTrc20Transaction(
   rawTxId: string,
   expectedAmountUsdt: number,
@@ -202,7 +187,7 @@ export async function verifyTrc20Transaction(
   let data: TronScanTxResponse;
   try {
     const res = await fetch(
-      `https://apilist.tronscanapi.com/api/transaction-info?hash=${encodeURIComponent(txId)}`
+      `https://tronscanapi.com{encodeURIComponent(txId)}`
     );
     if (!res.ok) {
       return {
@@ -282,9 +267,6 @@ export async function verifyTrc20Transaction(
   };
 }
 
-/**
- * Validates and resolves a single-use unlock code formatted as APEX-<REWARD>-<PLAYERID_DIGITS>.
- */
 export function parseAndValidateUnlockCode(
   rawCode: string,
   playerId: string,
@@ -323,3 +305,6 @@ export function parseAndValidateUnlockCode(
     ok: true,
     code: normalized,
     rewardLabel: reward.label,
+    grants: reward.grants,
+  };
+}
