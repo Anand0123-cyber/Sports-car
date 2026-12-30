@@ -238,6 +238,11 @@ export function Hud({
   const glassBtn =
     'border border-white/15 bg-zinc-950/60 backdrop-blur-md text-zinc-100 shadow-[0_6px_20px_rgba(0,0,0,0.4)]';
 
+  const speedLineOpacity =
+    hud.phase === 'racing' && hud.speedKmh > 220
+      ? Math.min(0.6, ((hud.speedKmh - 220) / 330) * (hud.nitroActive ? 0.65 : 0.42))
+      : 0;
+
   return (
     <div
       className="pointer-events-none fixed inset-0 z-10 flex h-dvh w-screen flex-col justify-between overflow-hidden select-none touch-manipulation"
@@ -250,6 +255,24 @@ export function Hud({
         WebkitTouchCallout: 'none',
       }}
     >
+      {/* Subtle radial edge speed lines at 220–550 KM/H */}
+      {speedLineOpacity > 0.01 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 -z-10 transition-opacity duration-150"
+          style={{
+            opacity: speedLineOpacity,
+            background: hud.nitroActive
+              ? 'repeating-conic-gradient(from 0deg at 50% 52%, transparent 0deg 5deg, rgba(56,189,248,0.45) 5.2deg 5.6deg, transparent 5.8deg 14deg)'
+              : 'repeating-conic-gradient(from 0deg at 50% 52%, transparent 0deg 6deg, rgba(255,255,255,0.28) 6.2deg 6.5deg, transparent 6.7deg 15deg)',
+            WebkitMaskImage:
+              'radial-gradient(ellipse 56% 52% at 50% 52%, transparent 55%, rgba(0,0,0,0.85) 100%)',
+            maskImage:
+              'radial-gradient(ellipse 56% 52% at 50% 52%, transparent 55%, rgba(0,0,0,0.85) 100%)',
+          }}
+        />
+      )}
+
       {/* Top Row: Race Standings + Persistent Coins (left), Career Goal Badge (center) & Utility Controls + Minimap (right) */}
       <div className="flex items-start justify-between gap-4 lg:gap-6">
         <div className="flex flex-wrap items-start gap-3">

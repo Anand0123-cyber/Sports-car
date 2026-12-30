@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Ban,
   CarFront,
@@ -7,6 +7,9 @@ import {
   Crown,
   Flag,
   Gem,
+  Loader2,
+  Maximize2,
+  Minimize2,
   Plus,
   Settings,
   Trophy,
@@ -20,6 +23,7 @@ import { AdSlot } from './AdSlot';
 
 interface HomeFrontPageProps {
   save: SaveData;
+  adBusy?: boolean;
   onOpenSettings: () => void;
   onOpenStore: (tab: 'featured' | 'diamonds' | 'credits') => void;
   onOpenGarage: () => void;
@@ -40,6 +44,7 @@ const REWARD_COOLDOWN_MS = 0;
 
 export function HomeFrontPage({
   save,
+  adBusy = false,
   onOpenSettings,
   onOpenStore,
   onOpenGarage,
@@ -52,6 +57,7 @@ export function HomeFrontPage({
   onShowroomDragState,
 }: HomeFrontPageProps) {
   const [now, setNow] = useState(() => Date.now());
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const lastDragXRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -59,8 +65,63 @@ export function HomeFrontPage({
     return () => window.clearInterval(t);
   }, []);
 
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(document.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    const orientation = screen.orientation as
+      | (ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void })
+      | undefined;
+
+    try {
+      if (document.fullscreenElement || doc.webkitFullscreenElement) {
+        try {
+          orientation?.unlock?.();
+        } catch {
+          // Ignore unsupported unlock
+        }
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+      } else {
+        if (root.requestFullscreen) {
+          await root.requestFullscreen();
+        } else if (root.webkitRequestFullscreen) {
+          await root.webkitRequestFullscreen();
+        }
+        try {
+          await orientation?.lock?.('landscape');
+        } catch {
+          // Orientation lock may be restricted outside installed PWAs
+        }
+      }
+    } catch {
+      // Fullscreen denied or unsupported
+    }
+  }, []);
+
   const remainingMs = Math.max(0, save.lastRewardAt + REWARD_COOLDOWN_MS - now);
-  const rewardReady = remainingMs <= 0;
+  const rewardReady = remainingMs <= 0 && !adBusy;
   const remainingSec = Math.ceil(remainingMs / 1000);
   const cooldownLabel = `${Math.floor(remainingSec / 60)}:${(remainingSec % 60)
     .toString()
@@ -101,13 +162,13 @@ export function HomeFrontPage({
     <div
       className="pointer-events-none fixed inset-0 z-10 flex h-dvh w-screen flex-col justify-between overflow-hidden"
       style={{
-        paddingTop: 'max(1rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
-        paddingLeft: 'max(1rem, env(safe-area-inset-left))',
-        paddingRight: 'max(1rem, env(safe-area-inset-right))',
+        paddingTop: 'max(20px, env(safe-area-inset-top))',
+        paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(20px, env(safe-area-inset-left))',
+        paddingRight: 'max(20px, env(safe-area-inset-right))',
       }}
     >
-      {/* Interactive touch/mouse drag surface behind UI controls to rotate camera around the Bugatti */}
+      {/* Interactive showroom orbit drag surface */}
       <div
         onPointerDown={handleShowroomPointerDown}
         onPointerMove={handleShowroomPointerMove}
@@ -117,125 +178,68 @@ export function HomeFrontPage({
         className="pointer-events-auto fixed inset-0 -z-10 touch-none cursor-grab active:cursor-grabbing"
       />
 
-      {/* TOP SECTION: Spacious Horizontal Header Bar */}
-      <div className="mx-auto flex w-full max-w-[1440px] items-start justify-between gap-4 lg:gap-6">
-        {/* Left Cluster: Home + Driver + Clickable 0/10 Career Badge + Watch-to-Earn */}
-        <div className="flex flex-col items-start gap-4">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2.5 rounded-xl bg-[#090d12]/88 border border-white/14 px-3 py-2 backdrop-blur-md">
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                aria-label="Settings"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-200 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
-              >
-                <Settings className="h-4 w-4" />
-              </button>
-              <div className="h-5 w-px bg-white/15" />
-              <div className="flex items-center gap-2.5 pr-1.5">
-                <img
-                  src="/app-logo.png"
-                  alt="Apex Run Logo"
-                  className="h-8 w-8 rounded-lg border border-red-500/75 object-cover shadow-[0_0_12px_rgba(239,68,68,0.6)] shrink-0"
-                />
-                <span className="font-display italic text-base sm:text-lg font-bold tracking-wider text-white uppercase">
-                  Apex Run
-                </span>
-              </div>
+      {/* TOP BAR: Brand Logo + Quick Buttons (left) & Currencies + Full-Screen Toggle (right) */}
+      <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-4">
+        <div className="pointer-events-auto flex items-center gap-3">
+          <div className="flex items-center gap-2.5 rounded-xl bg-[#090d12]/88 border border-white/14 px-3 py-2 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Settings"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-200 transition-colors hover:bg-white/12 hover:text-white cursor-pointer"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+            <div className="h-5 w-px bg-white/15" />
+            <div className="flex items-center gap-2.5 pr-1.5">
+              <img
+                src="/app-logo.png"
+                alt="Apex Run Logo"
+                className="h-8 w-8 rounded-lg border border-red-500/75 object-cover shadow-[0_0_12px_rgba(239,68,68,0.6)] shrink-0"
+              />
+              <span className="font-display italic text-base sm:text-lg font-bold tracking-wider text-white uppercase">
+                Apex Run
+              </span>
             </div>
-
-            <button
-              type="button"
-              onClick={onOpenDrivers}
-              className="flex items-center gap-2.5 rounded-xl border border-sky-400/45 bg-[#090d12]/88 backdrop-blur-md px-3.5 py-2 text-left text-white transition-colors hover:border-sky-300 hover:bg-sky-950/75 cursor-pointer"
-            >
-              <UserRound className="h-4 w-4 text-sky-400 shrink-0" />
-              <div className="leading-tight hidden sm:block">
-                <div className="text-[9px] font-bold tracking-wider text-sky-300 uppercase">Driver</div>
-                <div className="font-display text-xs font-bold text-white">{activeDriver.role}</div>
-              </div>
-              <span className="sm:hidden font-display text-xs font-bold">Driver</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenCareer}
-              aria-label="Open Career Levels"
-              className="flex items-center gap-2.5 rounded-xl border border-amber-400/60 bg-[#090d12]/90 backdrop-blur-md px-3.5 py-2 text-left text-white transition-colors hover:border-amber-300 hover:bg-amber-950/60 cursor-pointer"
-            >
-              {save.championTrophy ? (
-                <Trophy className="h-4 w-4 text-yellow-300 shrink-0" />
-              ) : (
-                <Flag className="h-4 w-4 text-amber-400 shrink-0" />
-              )}
-              <div className="leading-tight">
-                <div className="text-[9px] font-bold tracking-wider text-amber-300 uppercase">Career</div>
-                <div className="font-display text-xs font-bold text-white tabular-nums">
-                  {completedCount}/10 Cleared
-                </div>
-              </div>
-            </button>
           </div>
 
-          {/* Left Quick Action Cards: Watch & Earn + Go Ad-Free */}
-          <div className="pointer-events-auto flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => (rewardReady ? onClaimFreeReward() : undefined)}
-              disabled={!rewardReady}
-              className={`group flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left backdrop-blur-md transition-transform ${
-                rewardReady
-                  ? 'border-amber-400/75 bg-gradient-to-r from-[#2c254f]/95 via-[#3f316d]/90 to-[#1f2937]/92 hover:scale-[1.02] cursor-pointer'
-                  : 'border-white/12 bg-zinc-950/75 opacity-80 cursor-default'
-              }`}
-            >
-              <div className="flex flex-col">
-                <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-amber-300 uppercase">
-                  <Video className="h-3.5 w-3.5 text-amber-300" />
-                  <span>{rewardReady ? 'Watch & Earn' : 'Next Reward'}</span>
-                </div>
-                <div className="font-display italic text-lg font-bold leading-tight text-amber-300 tabular-nums">
-                  {rewardReady ? '+500 Coins' : cooldownLabel}
-                </div>
-              </div>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-300 shrink-0">
-                <Coins className="h-4 w-4" />
-              </div>
-            </button>
+          <button
+            type="button"
+            onClick={onOpenCareer}
+            aria-label="Open Career Levels"
+            className="flex items-center gap-2 rounded-xl border border-amber-400/60 bg-[#090d12]/90 backdrop-blur-md px-3.5 py-2 text-left text-white transition-colors hover:border-amber-300 hover:bg-amber-950/60 cursor-pointer"
+          >
+            {save.championTrophy ? (
+              <Trophy className="h-4 w-4 text-yellow-300 shrink-0" />
+            ) : (
+              <Flag className="h-4 w-4 text-amber-400 shrink-0" />
+            )}
+            <span className="font-display text-xs font-bold text-white tabular-nums whitespace-nowrap">
+              {completedCount}/10 Cleared
+            </span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => onOpenStore('featured')}
-              className={`flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left backdrop-blur-md transition-transform hover:scale-[1.02] cursor-pointer ${
-                save.adFree
-                  ? 'border-emerald-400/45 bg-emerald-950/85'
-                  : 'border-sky-400/50 bg-gradient-to-r from-[#0f253c]/95 to-[#1d4ed8]/88'
-              }`}
-            >
-              <div className="flex flex-col leading-tight">
-                <span className="text-[10px] font-semibold tracking-wider text-zinc-200 uppercase">
-                  {save.adFree ? 'Ads removed' : 'Store & Packs'}
-                </span>
-                <span className="font-display italic text-sm font-bold tracking-wide text-white uppercase">
-                  {save.adFree ? 'Ad-Free' : 'Go Ad-Free'}
-                </span>
+          <div className="hidden lg:flex items-center gap-2.5 rounded-xl border border-white/12 bg-[#090d12]/84 backdrop-blur-md px-3 py-1.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-sky-400/75 bg-zinc-950/90 font-display text-xs font-bold text-white tabular-nums">
+              {save.level}
+            </div>
+            <div className="w-[96px]">
+              <div className="flex items-center justify-between text-[9px] font-bold tracking-wider text-zinc-300 uppercase">
+                <span>Rank XP</span>
+                <span className="text-amber-300 tabular-nums">{save.xp}/100</span>
               </div>
-              <div
-                className={`flex h-8 w-8 items-center justify-center rounded-full border shrink-0 ${
-                  save.adFree
-                    ? 'border-emerald-300/50 bg-emerald-500/25 text-emerald-300'
-                    : 'border-red-300/60 bg-red-600/90 text-white'
-                }`}
-              >
-                {save.adFree ? <Crown className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-amber-400 to-yellow-200 transition-all duration-300"
+                  style={{ width: `${Math.max(4, xpPct)}%` }}
+                />
               </div>
-            </button>
+            </div>
           </div>
         </div>
 
-        {/* Right Cluster: Currencies Bar + Compact XP Card */}
-        <div className="flex flex-col items-end gap-3 shrink-0">
-          <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-white/14 bg-[#090d12]/88 backdrop-blur-md pl-3.5 pr-1.5 py-2 text-white tabular-nums">
+        <div className="pointer-events-auto flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2.5 rounded-xl border border-white/14 bg-[#090d12]/88 backdrop-blur-md pl-3 pr-1.5 py-1.5 text-white tabular-nums">
             <div className="flex items-center gap-1.5" title="Coins">
               <Coins className="h-4 w-4 text-amber-400 shrink-0" />
               <span className="font-display text-xs sm:text-sm font-bold">
@@ -266,161 +270,192 @@ export function HomeFrontPage({
             </button>
           </div>
 
-          <div className="hidden md:flex items-center gap-3 rounded-xl border border-white/12 bg-[#090d12]/84 backdrop-blur-md px-3.5 py-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-sky-400/75 bg-zinc-950/90 font-display text-base font-bold text-white tabular-nums">
-              {save.level}
-            </div>
-            <div className="w-[120px]">
-              <div className="flex items-center justify-between text-[9px] font-bold tracking-wider text-zinc-300 uppercase">
-                <span>Rank XP</span>
-                <span className="text-amber-300 tabular-nums">{save.xp}/100</span>
-              </div>
-              <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-400 to-yellow-200 transition-all duration-300"
-                  style={{ width: `${Math.max(4, xpPct)}%` }}
-                />
-              </div>
-            </div>
-          </div>
+          {/* Full-Screen Toggle Button */}
+          <button
+            type="button"
+            onClick={() => void handleToggleFullscreen()}
+            aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'}
+            title={isFullscreen ? 'Exit full screen' : 'Full screen'}
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/18 bg-[#090d12]/88 backdrop-blur-md text-zinc-200 transition-colors hover:border-amber-400/60 hover:text-white cursor-pointer"
+          >
+            {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
         </div>
       </div>
 
-      {/* BOTTOM SECTION: Wide Landscape Horizontal 4-Card Grid (No cramped stacking!) */}
+      {/* WIDE LANDSCAPE 2-COLUMN SIDE-BY-SIDE GRID (padding: 20px, gap: 20px, zero scrolling) */}
       <div className="mx-auto w-full max-w-[1440px] flex flex-col gap-3">
-        {/* Clean single horizontal row of cards with generous spacing */}
-        <div className="pointer-events-auto grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 lg:gap-5 items-end">
-          {/* Card 1: Driver Quick Select */}
-          <div className="flex h-[132px] lg:h-[146px] flex-col justify-between rounded-2xl border border-white/15 bg-[#090d14]/86 backdrop-blur-md p-3.5 text-white">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <UserRound className="h-4 w-4 text-sky-400 shrink-0" />
-                <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                  Driver
-                </span>
-              </div>
+        <div className="pointer-events-auto grid grid-cols-2 gap-[20px] items-end">
+          {/* LEFT COLUMN: Driver Quick-Select + Watch & Earn + Store/Ad-Free */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={onOpenDrivers}
-                className="text-[10px] font-bold uppercase tracking-wider text-zinc-300 hover:text-white cursor-pointer"
+                onClick={() => (rewardReady ? onClaimFreeReward() : undefined)}
+                disabled={!rewardReady}
+                className={`group flex flex-1 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left backdrop-blur-md transition-transform ${
+                  rewardReady
+                    ? 'border-amber-400/75 bg-gradient-to-r from-[#2c254f]/95 via-[#3f316d]/90 to-[#1f2937]/92 hover:scale-[1.01] cursor-pointer'
+                    : 'border-white/15 bg-zinc-950/80 opacity-85 cursor-default'
+                }`}
               >
-                All Drivers
+                <div className="flex flex-col min-w-0">
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                    {adBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300 shrink-0" />
+                    ) : (
+                      <Video className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {adBusy ? 'Loading Ad...' : rewardReady ? 'Watch & Earn' : 'Next Reward'}
+                    </span>
+                  </div>
+                  <div className="font-display italic text-base sm:text-lg font-bold leading-tight text-amber-300 tabular-nums truncate">
+                    {adBusy ? 'Please wait' : rewardReady ? '+500 Coins' : cooldownLabel}
+                  </div>
+                </div>
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-300 shrink-0">
+                  <Coins className="h-4 w-4" />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenStore('featured')}
+                className={`flex flex-1 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left backdrop-blur-md transition-transform hover:scale-[1.01] cursor-pointer ${
+                  save.adFree
+                    ? 'border-emerald-400/45 bg-emerald-950/85'
+                    : 'border-sky-400/50 bg-gradient-to-r from-[#0f253c]/95 to-[#1d4ed8]/88'
+                }`}
+              >
+                <div className="flex flex-col leading-tight min-w-0">
+                  <span className="text-[10px] font-semibold tracking-wider text-zinc-200 uppercase truncate">
+                    {save.adFree ? 'Ads removed' : 'Shop & VIP'}
+                  </span>
+                  <span className="font-display italic text-sm sm:text-base font-bold tracking-wide text-white uppercase truncate">
+                    {save.adFree ? 'Ad-Free' : 'Go Ad-Free'}
+                  </span>
+                </div>
+                <div
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border shrink-0 ${
+                    save.adFree
+                      ? 'border-emerald-300/50 bg-emerald-500/25 text-emerald-300'
+                      : 'border-red-300/60 bg-red-600/90 text-white'
+                  }`}
+                >
+                  {save.adFree ? <Crown className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
+                </div>
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {DRIVER_SPECS.map((d) => {
-                const active = save.selectedDriver === d.id;
-                return (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => onSelectDriver(d.id)}
-                    className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1.5 py-2 text-center transition-all cursor-pointer ${
-                      active
-                        ? 'border-sky-400 bg-sky-500/22 text-white'
-                        : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
-                    }`}
-                  >
-                    <span
-                      className="h-3.5 w-3.5 rounded-full border border-white/60 shrink-0"
-                      style={{ backgroundColor: d.suitColor }}
-                    />
-                    <span className="text-[10px] font-bold leading-tight truncate w-full">
-                      {d.name.split(' ')[0]}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex items-center justify-between text-[10px] font-semibold text-zinc-300 tabular-nums">
-              <span>{activeDriver.role}</span>
-              <span className="text-sky-300">REF {activeDriver.stats.reflex} · CTL {activeDriver.stats.control}</span>
+            {/* Compact Driver Quick Select Card */}
+            <div className="flex flex-col justify-between gap-2 rounded-2xl border border-white/15 bg-[#090d14]/88 backdrop-blur-md px-4 py-3 text-white">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserRound className="h-4 w-4 text-sky-400 shrink-0" />
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                    Driver · {activeDriver.role}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenDrivers}
+                  className="text-[10px] font-bold uppercase tracking-wider text-zinc-300 hover:text-white cursor-pointer"
+                >
+                  All Drivers →
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {DRIVER_SPECS.map((d) => {
+                  const active = save.selectedDriver === d.id;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      onClick={() => onSelectDriver(d.id)}
+                      className={`flex items-center justify-center gap-2 rounded-xl border px-2 py-2 text-center transition-all cursor-pointer ${
+                        active
+                          ? 'border-sky-400 bg-sky-500/22 text-white'
+                          : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className="h-3 w-3 rounded-full border border-white/60 shrink-0"
+                        style={{ backgroundColor: d.suitColor }}
+                      />
+                      <span className="text-[11px] font-bold leading-tight truncate">
+                        {d.name.split(' ')[0]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* Card 2: Car Collection / Garage */}
-          <button
-            type="button"
-            onClick={onOpenGarage}
-            className="group relative h-[132px] lg:h-[146px] overflow-hidden rounded-2xl border border-white/18 bg-zinc-900 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-white cursor-pointer"
-          >
-            <img
-              src={GARAGE_ART}
-              alt="Car collection showroom"
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090d12]/85 via-[#090d12]/25 to-transparent" />
+          {/* RIGHT COLUMN: Garage + Career Levels (1–10) + Active Level + Bold DRIVE NOW */}
+          <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              {/* Garage */}
+              <button
+                type="button"
+                onClick={onOpenGarage}
+                className="group relative h-[96px] overflow-hidden rounded-2xl border border-white/18 bg-zinc-900 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-white cursor-pointer"
+              >
+                <img
+                  src={GARAGE_ART}
+                  alt="Car collection showroom"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#090d12]/88 via-[#090d12]/25 to-transparent" />
+                <div className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md border border-white/20 bg-zinc-950/85 px-2 py-0.5 font-display text-[10px] font-bold text-white tabular-nums">
+                  <CarFront className="h-3 w-3 text-zinc-300" />
+                  {ownedCount}/{totalCars}
+                </div>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-r from-zinc-100/95 via-zinc-100/90 to-zinc-200/80 px-3 py-1.5">
+                  <div className="text-[9px] font-semibold tracking-wider text-zinc-700 uppercase">
+                    Collection
+                  </div>
+                  <div className="font-display italic text-sm sm:text-base font-bold tracking-wide text-zinc-950 uppercase leading-tight">
+                    Garage
+                  </div>
+                </div>
+              </button>
 
-            <div className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-zinc-950/85 px-2.5 py-1 font-display text-[11px] font-bold text-white tabular-nums">
-              <CarFront className="h-3.5 w-3.5 text-zinc-300" />
-              {ownedCount}/{totalCars}
+              {/* Career Levels (1–10) */}
+              <button
+                type="button"
+                onClick={onOpenCareer}
+                className="group relative flex h-[96px] flex-col justify-between overflow-hidden rounded-2xl border-2 border-amber-400/85 bg-gradient-to-br from-[#2a1f0a]/95 via-[#17120a]/95 to-[#090d14]/95 p-3 text-left backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-yellow-200 cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-amber-300/60 bg-amber-400/20 text-amber-300 shrink-0">
+                    {save.championTrophy ? <Trophy className="h-4 w-4" /> : <Flag className="h-4 w-4" />}
+                  </span>
+                  <span className="rounded-md border border-amber-300/45 bg-amber-500/20 px-2 py-0.5 font-display text-[10px] font-bold text-amber-200 tabular-nums">
+                    {completedCount}/10
+                  </span>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-display italic text-sm sm:text-base font-extrabold uppercase tracking-wide text-white leading-none truncate">
+                      Career (1–10)
+                    </span>
+                    <ChevronsRight className="h-4 w-4 text-amber-300 shrink-0" />
+                  </div>
+                  <div className="mt-0.5 text-[10px] font-medium text-zinc-300 truncate">
+                    Active: Lv.{activeLevel.id} · +{activeLevel.rewardCoins}
+                  </div>
+                </div>
+              </button>
             </div>
 
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-r from-zinc-100/96 via-zinc-100/92 to-zinc-200/85 px-4 py-2.5">
-              <div className="text-[10px] font-semibold tracking-wider text-zinc-700 uppercase">
-                Car Collection
-              </div>
-              <div className="font-display italic text-base lg:text-lg font-bold tracking-wide text-zinc-950 uppercase leading-tight">
-                Garage
-              </div>
-            </div>
-          </button>
-
-          {/* Card 3: LARGE PROMINENT CAREER LEVELS (1–10) Card */}
-          <button
-            type="button"
-            onClick={onOpenCareer}
-            className="group relative flex h-[132px] lg:h-[146px] flex-col justify-between overflow-hidden rounded-2xl border-2 border-amber-400/85 bg-gradient-to-br from-[#2a1f0a]/95 via-[#17120a]/95 to-[#090d14]/95 p-4 text-left backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-yellow-200 hover:shadow-[0_0_28px_rgba(251,191,36,0.28)] cursor-pointer"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-300/60 bg-amber-400/20 text-amber-300 shrink-0">
-                {save.championTrophy ? <Trophy className="h-5 w-5" /> : <Flag className="h-5 w-5" />}
-              </div>
-              <span className="rounded-lg border border-amber-300/45 bg-amber-500/20 px-2.5 py-1 font-display text-xs font-bold text-amber-200 tabular-nums">
-                {completedCount}/10 Cleared
-              </span>
-            </div>
-
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                {save.championTrophy ? 'Champion Complete' : `Unlocked: 1–${save.unlockedCareerLevel}`}
-              </div>
-              <div className="mt-0.5 flex items-center justify-between gap-2">
-                <span className="font-display italic text-lg lg:text-xl font-extrabold uppercase tracking-wide text-white leading-none">
-                  Career Levels
-                </span>
-                <ChevronsRight className="h-5 w-5 text-amber-300 transition-transform group-hover:translate-x-1 shrink-0" />
-              </div>
-              <div className="mt-1 text-[11px] font-medium text-zinc-300 truncate">
-                Select Missions (1–10)
-              </div>
-            </div>
-          </button>
-
-          {/* Card 4: Active Level Objective Banner + Bold DRIVE NOW Button */}
-          <div className="flex flex-col gap-2">
-            {/* Active Selected Level clearly shown right ABOVE Drive Now */}
-            <div className="rounded-xl border border-amber-300/50 bg-[#090d14]/92 backdrop-blur-md px-3.5 py-2 text-white">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-xs font-bold uppercase tracking-wide text-amber-300 truncate">
-                  Level {activeLevel.id} · {activeLevel.title}
-                </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-200 tabular-nums shrink-0">
-                  <Coins className="h-3 w-3" />+{activeLevel.rewardCoins}
-                </span>
-              </div>
-              <div className="mt-0.5 text-[11px] font-medium text-zinc-200 truncate">
-                {activeLevel.goalSummary}
-              </div>
-            </div>
-
+            {/* Active Level + DRIVE NOW CTA */}
             <button
               type="button"
               onClick={onDriveNow}
-              className="group relative h-[76px] lg:h-[84px] overflow-hidden rounded-2xl border-2 border-yellow-300 bg-zinc-900 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-yellow-200 cursor-pointer"
+              className="group relative h-[64px] sm:h-[70px] overflow-hidden rounded-2xl border-2 border-yellow-300 bg-zinc-900 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-yellow-200 cursor-pointer"
             >
               <img
                 src={DRIVE_ART}
@@ -430,11 +465,11 @@ export function HomeFrontPage({
               />
               <div className="absolute inset-0 bg-gradient-to-r from-yellow-400/95 via-amber-400/90 to-amber-300/65" />
               <div className="absolute inset-0 flex items-center justify-between px-4">
-                <div>
-                  <div className="text-[9px] font-extrabold uppercase tracking-widest text-zinc-900">
-                    Launch Level {activeLevel.id}
+                <div className="min-w-0">
+                  <div className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-900 truncate">
+                    Level {activeLevel.id}: {activeLevel.goalSummary}
                   </div>
-                  <span className="font-display italic text-xl lg:text-2xl font-extrabold tracking-wide text-zinc-950 uppercase leading-none">
+                  <span className="font-display italic text-xl sm:text-2xl font-extrabold tracking-wide text-zinc-950 uppercase leading-none">
                     Drive Now
                   </span>
                 </div>
@@ -444,7 +479,6 @@ export function HomeFrontPage({
           </div>
         </div>
 
-        {/* Non-intrusive ad slot on Home only when user has NOT gone Ad-Free */}
         {!save.adFree && (
           <div className="pointer-events-auto">
             <AdSlot placement="menu" slotId={BANNER_SLOT} />

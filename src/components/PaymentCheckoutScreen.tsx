@@ -40,7 +40,7 @@ interface PaymentCheckoutScreenProps {
   onShowCelebration: (title: string, label: string, subtext: string) => void;
 }
 
-const PROOF_CONFIRMATION = 'Submitted! Your screenshot has been sent for verification.';
+const PROOF_CONFIRMATION = 'Payment Proof Sent! Check Telegram / wait for your Unlock Code.';
 
 export function PaymentCheckoutScreen({
   save,
@@ -367,7 +367,7 @@ export function PaymentCheckoutScreen({
                 Screenshot ready ({screenshotFileName})
               </p>
               <p className="text-[11px] text-zinc-400">
-                Compressed on canvas (max 800px · JPEG 0.7)
+                Compressed on canvas (max 640px · JPEG 0.65)
               </p>
             </div>
             <button
@@ -400,7 +400,7 @@ export function PaymentCheckoutScreen({
           className="flex items-start gap-2 rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-semibold text-emerald-200"
         >
           <Check className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{PROOF_CONFIRMATION} Enter your Unlock Code below once received on Telegram.</span>
+          <span>{PROOF_CONFIRMATION}</span>
         </div>
       )}
 

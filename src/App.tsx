@@ -30,7 +30,7 @@ import {
   showInterstitialAd,
   showRewardedAd,
 } from './game/monetization';
-import { initAds, AD_CONFIG } from './utils/AdManager';
+import { initAds, AD_CONFIG, showRewardedAdDetailed } from './utils/AdManager';
 import { audioManager } from './utils/AudioManager.js';
 import { CustomTreePackInfo } from './game/foliage';
 import { CustomBuildingPackInfo } from './game/buildings';
@@ -68,7 +68,7 @@ export default function App() {
   const [customTreePack, setCustomTreePack] = useState<CustomTreePackInfo | null>(null);
   const [customBuildingPack, setCustomBuildingPack] = useState<CustomBuildingPackInfo | null>(null);
   const [adBusy, setAdBusy] = useState(false);
-  const [rewardToast, setRewardToast] = useState<string | null>(null);
+  const [rewardToast, setRewardToast] = useState<{ text: string; tone: 'reward' | 'error' } | null>(null);
   const rewardToastTimerRef = useRef<number | null>(null);
 
   // Preload Google AdMob normal & rewarded ads on launch (safe no-op in browsers)
@@ -329,24 +329,35 @@ export default function App() {
     setCustomBuildingPack(null);
   }, []);
 
-  const showRewardConfirmation = useCallback((amount: number) => {
-    setRewardToast(`+${amount} Coins Earned!`);
+  const showToast = useCallback((text: string, tone: 'reward' | 'error' = 'reward', durationMs = 2800) => {
+    setRewardToast({ text, tone });
     if (rewardToastTimerRef.current !== null) {
       window.clearTimeout(rewardToastTimerRef.current);
     }
     rewardToastTimerRef.current = window.setTimeout(() => {
       setRewardToast(null);
       rewardToastTimerRef.current = null;
-    }, 2800);
+    }, durationMs);
   }, []);
+
+  const showRewardConfirmation = useCallback((amount: number) => {
+    showToast(`+${amount} Coins Earned!`, 'reward', 2800);
+  }, [showToast]);
 
   const handleClaimFreeReward = useCallback(() => {
     if (adBusy) return;
     audioManager.unlock();
     setAdBusy(true);
-    void showRewardedAd()
-      .then((rewarded) => {
-        if (!rewarded) return;
+    void showRewardedAdDetailed()
+      .then((outcome) => {
+        if (!outcome.rewarded) {
+          showToast(
+            outcome.error || 'Ad unavailable right now. Please try again shortly.',
+            'error',
+            4200
+          );
+          return;
+        }
         audioManager.playCoin();
         persistSave((s) => ({
           ...s,
@@ -358,7 +369,7 @@ export default function App() {
       .finally(() => {
         setAdBusy(false);
       });
-  }, [adBusy, persistSave, showRewardConfirmation]);
+  }, [adBusy, persistSave, showRewardConfirmation, showToast]);
 
   const handleUpgradeNitro = useCallback(() => {
     persistSave((s) => {
@@ -721,6 +732,7 @@ export default function App() {
       {phase === 'menu' && !garageOpen && !driversOpen && !careerOpen && (
         <HomeFrontPage
           save={save}
+          adBusy={adBusy}
           onOpenSettings={handleOpenSettings}
           onOpenStore={handleOpenStore}
           onOpenGarage={handleOpenGarage}
@@ -848,13 +860,23 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed left-1/2 top-5 z-50 -translate-x-1/2 flex items-center gap-2.5 rounded-2xl border border-amber-300/70 bg-zinc-950/92 px-5 py-3 text-amber-200 shadow-[0_12px_40px_rgba(245,158,11,0.38)] backdrop-blur-md animate-bounce"
+          className={`pointer-events-none fixed left-1/2 top-5 z-50 -translate-x-1/2 flex max-w-[90vw] items-center gap-2.5 rounded-2xl border px-5 py-3 backdrop-blur-md ${
+            rewardToast.tone === 'error'
+              ? 'border-rose-400/70 bg-zinc-950/94 text-rose-100 shadow-[0_12px_40px_rgba(244,63,94,0.35)]'
+              : 'border-amber-300/70 bg-zinc-950/92 text-amber-200 shadow-[0_12px_40px_rgba(245,158,11,0.38)] animate-bounce'
+          }`}
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-zinc-950 text-xs font-extrabold">
-            +
+          <span
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
+              rewardToast.tone === 'error'
+                ? 'bg-rose-500 text-white'
+                : 'bg-amber-400 text-zinc-950'
+            }`}
+          >
+            {rewardToast.tone === 'error' ? '!' : '+'}
           </span>
-          <span className="font-display text-base sm:text-lg font-bold tracking-wide text-white">
-            {rewardToast}
+          <span className="font-display text-sm sm:text-base font-bold tracking-wide text-white">
+            {rewardToast.text}
           </span>
         </div>
       )}

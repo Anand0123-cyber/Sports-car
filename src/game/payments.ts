@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 export const PAYMENT_DETAILS = {
   upiId: 'anju12@fam',
   upiMerchantName: 'Apex Run',
@@ -95,7 +97,7 @@ export function compressScreenshotToBase64(file: File): Promise<string> {
       img.onerror = () => reject(new Error('Could not decode the selected image.'));
       img.onload = () => {
         try {
-          const maxWidth = 800;
+          const maxWidth = 640;
           const scale = img.width > maxWidth ? maxWidth / img.width : 1;
           const width = Math.max(1, Math.round(img.width * scale));
           const height = Math.max(1, Math.round(img.height * scale));
@@ -112,7 +114,7 @@ export function compressScreenshotToBase64(file: File): Promise<string> {
           ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
 
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
           resolve(dataUrl);
         } catch {
           reject(new Error('Failed to compress screenshot.'));
@@ -126,22 +128,32 @@ export function compressScreenshotToBase64(file: File): Promise<string> {
 
 /**
  * Sends payment proof JSON to the live Google Apps Script Telegram webhook URL.
- * Uses mode: "no-cors" and Content-Type: "text/plain" per Apps Script CORS requirements.
+ * On native Android/iOS (CapacitorHttp enabled), omits mode: "no-cors" so the
+ * full POST body is forwarded and Apps Script redirects are followed cleanly.
+ * On web browsers, keeps mode: "no-cors" to avoid CORS errors.
  */
 export async function submitPaymentProof(payload: PaymentProofPayload): Promise<void> {
-  await fetch(PAYMENT_DETAILS.screenshotWebhookUrl, {
-    method: 'POST',
-    mode: 'no-cors',
-    headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify({
-      playerId: payload.playerId,
-      packName: payload.packName,
-      amount: payload.amount,
-      method: payload.method,
-      utr: payload.utr,
-      screenshotBase64: payload.screenshotBase64,
-    }),
+  const isNative = Capacitor.isNativePlatform();
+  const body = JSON.stringify({
+    playerId: payload.playerId,
+    packName: payload.packName,
+    amount: payload.amount,
+    method: payload.method,
+    utr: payload.utr,
+    screenshotBase64: payload.screenshotBase64,
   });
+
+  const init: RequestInit = {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body,
+    ...(isNative ? {} : { mode: 'no-cors' as RequestMode }),
+  };
+
+  const res = await fetch(PAYMENT_DETAILS.screenshotWebhookUrl, init);
+  if (isNative && res.status >= 400) {
+    throw new Error(`Webhook returned HTTP ${res.status}`);
+  }
 }
 
 interface TronTransferEntry {

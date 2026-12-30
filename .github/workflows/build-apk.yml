@@ -43,22 +43,133 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Set app_name and AdMob APPLICATION_ID
+      - name: Set app_name, sensorLandscape, immersive fullscreen & AdMob App ID
         run: |
-          STRINGS="android/app/src/main/res/values/strings.xml"
-          if [ -f "$STRINGS" ]; then
-            sed -i 's|<string name="app_name">.*</string>|<string name="app_name">Sports Car Simulater</string>|' "$STRINGS"
-            sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">Sports Car Simulater</string>|' "$STRINGS"
-          fi
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
-              sed -i 's|</application>|    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-4065097952336609~2530977604"/>\n    </application>|' "$MANIFEST"
-            fi
-            if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-              sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
-            fi
-          fi
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          strings_path = Path("android/app/src/main/res/values/strings.xml")
+          if strings_path.exists():
+              s_text = strings_path.read_text(encoding="utf-8")
+              s_text = re.sub(
+                  r'<string name="app_name">.*?</string>',
+                  '<string name="app_name">Sports Car Simulater</string>',
+                  s_text,
+                  flags=re.DOTALL,
+              )
+              s_text = re.sub(
+                  r'<string name="title_activity_main">.*?</string>',
+                  '<string name="title_activity_main">Sports Car Simulater</string>',
+                  s_text,
+                  flags=re.DOTALL,
+              )
+              strings_path.write_text(s_text, encoding="utf-8")
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          if manifest_path.exists():
+              m_text = manifest_path.read_text(encoding="utf-8")
+
+              # Force sensorLandscape on MainActivity
+              def patch_activity(match):
+                  tag = match.group(0)
+                  if "android:screenOrientation" in tag:
+                      return re.sub(
+                          r'android:screenOrientation="[^"]*"',
+                          'android:screenOrientation="sensorLandscape"',
+                          tag,
+                      )
+                  return tag[:-1] + ' android:screenOrientation="sensorLandscape">'
+
+              m_text = re.sub(
+                  r'<activity\b[^>]*MainActivity[^>]*>',
+                  patch_activity,
+                  m_text,
+                  count=1,
+                  flags=re.DOTALL,
+              )
+
+              # Inject AdMob APPLICATION_ID
+              if "com.google.android.gms.ads.APPLICATION_ID" not in m_text:
+                  m_text = m_text.replace(
+                      "</application>",
+                      '    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-4065097952336609~2530977604"/>\n    </application>',
+                      1,
+                  )
+
+              # Ensure INTERNET permission
+              if "android.permission.INTERNET" not in m_text:
+                  m_text = m_text.replace(
+                      "<application",
+                      '<uses-permission android:name="android.permission.INTERNET" />\n    <application',
+                      1,
+                  )
+
+              manifest_path.write_text(m_text, encoding="utf-8")
+
+          # Enable Android immersive sticky fullscreen (hide status & nav bars)
+          for main_java in Path("android/app/src/main/java").rglob("MainActivity.java"):
+              j_text = main_java.read_text(encoding="utf-8")
+              if "hideSystemUI" not in j_text:
+                  pkg_match = re.search(r'(package\s+[^;]+;)', j_text)
+                  if pkg_match:
+                      imports = (
+                          "\nimport android.os.Bundle;\n"
+                          "import android.view.View;\n"
+                          "import android.view.WindowManager;\n"
+                          "import androidx.core.view.WindowCompat;\n"
+                          "import androidx.core.view.WindowInsetsCompat;\n"
+                          "import androidx.core.view.WindowInsetsControllerCompat;\n"
+                      )
+                      new_body = (
+                          "public class MainActivity extends BridgeActivity {\n"
+                          "    @Override\n"
+                          "    protected void onCreate(Bundle savedInstanceState) {\n"
+                          "        super.onCreate(savedInstanceState);\n"
+                          "        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);\n"
+                          "        hideSystemUI();\n"
+                          "    }\n\n"
+                          "    @Override\n"
+                          "    public void onWindowFocusChanged(boolean hasFocus) {\n"
+                          "        super.onWindowFocusChanged(hasFocus);\n"
+                          "        if (hasFocus) hideSystemUI();\n"
+                          "    }\n\n"
+                          "    private void hideSystemUI() {\n"
+                          "        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);\n"
+                          "        WindowInsetsControllerCompat controller = new WindowInsetsControllerCompat(\n"
+                          "            getWindow(), getWindow().getDecorView()\n"
+                          "        );\n"
+                          "        controller.hide(WindowInsetsCompat.Type.systemBars());\n"
+                          "        controller.setSystemBarsBehavior(\n"
+                          "            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE\n"
+                          "        );\n"
+                          "        getWindow().getDecorView().setSystemUiVisibility(\n"
+                          "            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY\n"
+                          "            | View.SYSTEM_UI_FLAG_FULLSCREEN\n"
+                          "            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION\n"
+                          "            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN\n"
+                          "            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION\n"
+                          "            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE\n"
+                          "        );\n"
+                          "    }\n"
+                          "}"
+                      )
+                      j_text = re.sub(
+                          r'(package\s+[^;]+;)',
+                          r'\1' + imports,
+                          j_text,
+                          count=1,
+                      )
+                      j_text = re.sub(
+                          r'public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{.*\}',
+                          new_body,
+                          j_text,
+                          count=1,
+                          flags=re.DOTALL,
+                      )
+                      main_java.write_text(j_text, encoding="utf-8")
+                      print(f"Injected immersive sticky fullscreen into {main_java}")
+          PY
 
       - name: Copy public/app-logo.png over all ic_launcher icons
         run: |

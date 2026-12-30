@@ -38,6 +38,27 @@ let rewardedReady = false;
 let rewardedLoading = false;
 let rewardedRetryCount = 0;
 let rewardedRetryTimer: number | null = null;
+let lastRewardedError: string | null = null;
+
+export interface RewardedAdOutcome {
+  rewarded: boolean;
+  error?: string;
+}
+
+function formatAdErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('no fill') || lower.includes('code 3') || lower.includes('error 3')) {
+    return 'No ad available right now (new AdMob account review or no fill). Please try again shortly.';
+  }
+  if (lower.includes('network') || lower.includes('offline') || lower.includes('connection')) {
+    return 'Ad failed to load. Please check your internet connection.';
+  }
+  if (raw.trim().length > 0) {
+    return `Ad unavailable: ${raw.slice(0, 90)}`;
+  }
+  return 'Ad is still loading or unavailable right now. Please try again in a moment.';
+}
 
 function isNative(): boolean {
   try {
@@ -153,9 +174,11 @@ export async function preloadRewardedAd(): Promise<boolean> {
     });
     rewardedReady = true;
     rewardedRetryCount = 0;
+    lastRewardedError = null;
     return true;
   } catch (err) {
     rewardedReady = false;
+    lastRewardedError = formatAdErrorMessage(err);
     console.warn('[AdMob] rewarded ad preload failed:', err);
     scheduleRewardedRetry();
     return false;
@@ -243,18 +266,23 @@ export async function hideMenuBanner(): Promise<void> {
  * Resolves to `true` only after the player completes the ad and triggers `RewardAdPluginEvents.Rewarded`.
  * In normal web browsers, resolves cleanly with a short simulation so the game stays testable.
  */
-export async function showRewardedAd(
+export async function showRewardedAdDetailed(
   onReward?: (coins: number) => void
-): Promise<boolean> {
+): Promise<RewardedAdOutcome> {
   if (!isNative()) {
     await new Promise((resolve) => window.setTimeout(resolve, 350));
     onReward?.(AD_CONFIG.rewardCoins);
-    return true;
+    return { rewarded: true };
   }
 
   if (!rewardedReady) {
     const loaded = await preloadRewardedAd();
-    if (!loaded) return false;
+    if (!loaded) {
+      return {
+        rewarded: false,
+        error: lastRewardedError || 'Ad unavailable right now (no fill or account under review).',
+      };
+    }
   }
 
   const handles: PluginListenerHandle[] = [];
@@ -265,9 +293,10 @@ export async function showRewardedAd(
     handles.length = 0;
   };
 
-  return new Promise<boolean>((resolve) => {
+  return new Promise<RewardedAdOutcome>((resolve) => {
     let earned = false;
     let settled = false;
+    let showError: string | undefined;
 
     const finish = () => {
       if (settled) return;
@@ -275,7 +304,7 @@ export async function showRewardedAd(
       rewardedReady = false;
       cleanup();
       void preloadRewardedAd();
-      resolve(earned);
+      resolve(earned ? { rewarded: true } : { rewarded: false, error: showError });
     };
 
     const run = async () => {
@@ -288,14 +317,25 @@ export async function showRewardedAd(
             }
           }),
           await AdMob.addListener(RewardAdPluginEvents.Dismissed, () => finish()),
-          await AdMob.addListener(RewardAdPluginEvents.FailedToShow, () => finish())
+          await AdMob.addListener(RewardAdPluginEvents.FailedToShow, (err) => {
+            showError = formatAdErrorMessage(err);
+            finish();
+          })
         );
         await AdMob.showRewardVideoAd();
       } catch (err) {
+        showError = formatAdErrorMessage(err);
         console.warn('[AdMob] showRewardedAd failed:', err);
         finish();
       }
     };
     void run();
   });
+}
+
+export async function showRewardedAd(
+  onReward?: (coins: number) => void
+): Promise<boolean> {
+  const outcome = await showRewardedAdDetailed(onReward);
+  return outcome.rewarded;
 }

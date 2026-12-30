@@ -1960,9 +1960,9 @@ export class ApexGameEngine {
       }
     }
 
-    // Advance along spline (scaled so 350–550 KM/H feels blistering yet controllable and Time Attacks are fair)
+    // Advance along spline (1.8x 3D world velocity boost for blistering sensation of speed)
     const netSpeedKmh = this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1 ? -this.reverseSpeedKmh : this.playerSpeedKmh;
-    const worldSpeed = netSpeedKmh / 6.1;
+    const worldSpeed = (netSpeedKmh / 6.1) * 1.8;
     const ds = worldSpeed * dt;
     this.playerPrevS = this.playerS;
     this.playerS = ((this.playerS + ds) % len + len) % len;
@@ -2097,7 +2097,7 @@ export class ApexGameEngine {
           r.targetLane = laneChoices[Math.floor(Math.random() * laneChoices.length)];
           r.lateral = r.targetLane;
         }
-        const rds = (r.speedKmh / 6.1) * dt;
+        const rds = (r.speedKmh / 6.1) * 1.8 * dt;
         r.s = (r.s + rds) % len;
         this.applyCarTransform(r.rig, r.s, r.lateral, 0, 0, 0, rds * 0.8, false);
       } else {
@@ -2114,7 +2114,7 @@ export class ApexGameEngine {
         const aiMax = lvl ? lvl.aiMaxSpeed : 355;
         const aiTargetKmh = THREE.MathUtils.clamp(aiBase * r.baseSkill + rubberBand, aiMin, aiMax);
         r.speedKmh = THREE.MathUtils.damp(r.speedKmh, aiTargetKmh, 1.8, dt);
-        const rds = (r.speedKmh / 6.1) * dt;
+        const rds = (r.speedKmh / 6.1) * 1.8 * dt;
         r.prevS = r.s;
         r.s = (r.s + rds) % len;
         r.totalProgress += rds;
@@ -2348,11 +2348,14 @@ export class ApexGameEngine {
     // Subtle corner roll
     this.camera.rotation.z += -this.playerSteer * (this.playerSpeedKmh / 480) * 0.032;
 
-    // Dynamic speed FOV widening scaled to 0–350–550 KM/H
-    const baseFov = this.cameraMode === 'hood' ? 68 : 60;
-    const speedRatio = THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0, 1.35);
-    const targetFov = dynamicFov ? baseFov + speedRatio * 14 + (this.playerNitroActive ? 7 : 0) : baseFov;
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5.5, dt);
+    // Dynamic speed FOV warp: smoothly widens 60 -> 78 (normal 0–350 KM/H) -> 88 (Nitro Boost 350–550 KM/H)
+    const baseFov = this.cameraMode === 'hood' ? 64 : 60;
+    const normalFrac = THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0, 1);
+    const boostFrac = THREE.MathUtils.clamp((this.playerSpeedKmh - 350) / 200, 0, 1);
+    const targetFov = dynamicFov
+      ? Math.min(88, baseFov + normalFrac * 18 + (this.playerNitroActive ? Math.max(4, boostFrac * 10) : boostFrac * 6))
+      : baseFov;
+    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6.2, dt);
     this.camera.updateProjectionMatrix();
   }
 
