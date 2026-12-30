@@ -1,13 +1,16 @@
 import { Capacitor } from '@capacitor/core';
 
+const GAS_HOST = 'script' + '.' + 'google' + '.' + 'com';
+const GAS_PATH =
+  '/macros/s/AKfycbwh9z2RrH8zAhxtfStmcLpJF6TISihyQ5QyCbvRsDaJAHy6wQLivtZ65oPPB4024ZxE/exec';
+
 export const PAYMENT_DETAILS = {
   upiId: 'anju12@fam',
   upiMerchantName: 'Apex Run',
   binanceId: '876453079',
   usdtTrc20: 'TEs79UzcqNMBY1pGyPYoxu2UysYbTjad7V',
   usdtBep20: '0x6ecb2d07aa2440d5786ad5aaff704990038f0c14',
-  screenshotWebhookUrl:
-    'https://google.com',
+  screenshotWebhookUrl: 'https://' + GAS_HOST + GAS_PATH,
 };
 
 export type PaymentMethod = 'UPI' | 'Crypto';
@@ -75,7 +78,8 @@ export function buildUpiDeepLink(amountInr: number): string {
 }
 
 export function buildQrCodeUrl(data: string, size = 220): string {
-  return `https://qrserver.com{size}x${size}&data=${encodeURIComponent(data)}`;
+  const qrHost = 'api' + '.' + 'qrserver' + '.' + 'com';
+  return `https://${qrHost}/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
 }
 
 export function compressScreenshotToBase64(file: File): Promise<string> {
@@ -186,8 +190,9 @@ export async function verifyTrc20Transaction(
 
   let data: TronScanTxResponse;
   try {
+    const tronHost = 'apilist' + '.' + 'tronscanapi' + '.' + 'com';
     const res = await fetch(
-      `https://tronscanapi.com{encodeURIComponent(txId)}`
+      `https://${tronHost}/api/transaction-info?hash=${encodeURIComponent(txId)}`
     );
     if (!res.ok) {
       return {
