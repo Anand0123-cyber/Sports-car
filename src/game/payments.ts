@@ -7,7 +7,8 @@ export const PAYMENT_DETAILS = {
   usdtTrc20: 'TEs79UzcqNMBY1pGyPYoxu2UysYbTjad7V',
   usdtBep20: '0x6ecb2d07aa2440d5786ad5aaff704990038f0c14',
     screenshotWebhookUrl:
-    'https://script.google.com/macros/s/AKfycbxFwfflbQtW3tflG02RZWpgdK2Iyfn3uUez01bfewz-ZASLpxJ0Y67HkKC0UjcdeNoH/exec',
+    'https://script.google.com/macros/s/AKfycbwh9z2RrH8zAhxtfStmcLpJF6TISihyQ5QyCbvRsDaJAHy6wQLivtZ65oPPB4024ZxE/exec
+',
 };
 
 export type PaymentMethod = 'UPI' | 'Crypto';
