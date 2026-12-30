@@ -7,7 +7,7 @@ export const PAYMENT_DETAILS = {
   usdtTrc20: 'TEs79UzcqNMBY1pGyPYoxu2UysYbTjad7V',
   usdtBep20: '0x6ecb2d07aa2440d5786ad5aaff704990038f0c14',
   screenshotWebhookUrl:
-    'https://script.google.com/macros/s/AKfycbzGPeJnGr50WeXovmrevyTJfZGBDkXKlV_xOnfBZCOXxtVdwmP70U77tjO9rHZGbGE/exec',
+    'https://google.com',
 };
 
 export type PaymentMethod = 'UPI' | 'Crypto';
@@ -81,7 +81,7 @@ export function buildQrCodeUrl(data: string, size = 220): string {
 
 /**
  * Resizes and compresses an uploaded image on an HTML <canvas>
- * (max width 800px, JPEG quality 0.7) and returns a base64 data URL.
+ * (max width 640px, JPEG quality 0.65) and returns a base64 data URL.
  */
 export function compressScreenshotToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -268,7 +268,6 @@ export async function verifyTrc20Transaction(
   const rawAmt = Number(rawAmtStr);
   const amountUsdt = Number.isFinite(rawAmt) ? rawAmt / Math.pow(10, decimals) : 0;
 
-  // Small 1% tolerance to avoid rejecting fractional exchange rounding
   if (amountUsdt + 0.01 < expectedAmountUsdt * 0.99) {
     return {
       ok: false,
@@ -323,6 +322,8 @@ export function parseAndValidateUnlockCode(
   return {
     ok: true,
     code: normalized,
+    rewardLabel: reward.label,
+ormalized,
     rewardLabel: reward.label,
     grants: reward.grants,
   };
