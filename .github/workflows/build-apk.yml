@@ -2,8 +2,11 @@ name: Build Sports-Car-Simulater APK
 
 on:
   push:
-    branches: [ main ]
+    branches: ["main"]
   workflow_dispatch:
+
+env:
+  CI: "true"
 
 jobs:
   build-apk:
@@ -16,33 +19,28 @@ jobs:
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: "20"
 
       - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: "temurin"
+          java-version: "21"
 
-      - name: Install dependencies & Capacitor
-        run: |
-          npm install --legacy-peer-deps
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/admob@6 --legacy-peer-deps
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
 
-      - name: Build web app into dist/
+      - name: Build web app
         run: npm run build
 
-      - name: Initialize & sync Capacitor Android
+      - name: Add & sync Capacitor Android
         run: |
-          if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
-            npx cap init "Sports Car Simulater" "com.sportscarsimulater.game" --web-dir=dist
-          fi
           if [ ! -d android ]; then
             npx cap add android
           fi
           npx cap sync android
 
-      - name: Set App Display Name & AdMob App ID
+      - name: Set app_name and AdMob APPLICATION_ID
         run: |
           STRINGS="android/app/src/main/res/values/strings.xml"
           if [ -f "$STRINGS" ]; then
@@ -50,26 +48,28 @@ jobs:
             sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">Sports Car Simulater</string>|' "$STRINGS"
           fi
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
-            sed -i 's|</application>|    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-4065097952336609~2530977604"/>\n    </application>|' "$MANIFEST"
-          fi
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
+          if [ -f "$MANIFEST" ]; then
+            if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
+              sed -i 's|</application>|    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-4065097952336609~2530977604"/>\n    </application>|' "$MANIFEST"
+            fi
+            if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+              sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
+            fi
           fi
 
-      - name: Apply App Logo Icon
+      - name: Copy public/app-logo.png over all ic_launcher icons
         run: |
           if [ -f public/app-logo.png ]; then
-            mkdir -p assets
-            cp public/app-logo.png assets/icon.png
-            npx @capacitor/assets generate --android || true
+            for f in android/app/src/main/res/mipmap-*/ic_launcher*.png; do
+              if [ -f "$f" ]; then
+                cp public/app-logo.png "$f"
+              fi
+            done
           fi
 
-      - name: Build & Rename APK
+      - name: Build & rename APK
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          cd android && chmod +x gradlew && ./gradlew assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Sports-Car-Simulater.apk
 
       - name: Upload Sports-Car-Simulater APK

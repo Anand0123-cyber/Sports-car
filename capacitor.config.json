@@ -1,0 +1,6 @@
+{
+  "appId": "com.sportscarsimulater.game",
+  "appName": "Sports Car Simulater",
+  "webDir": "dist",
+  "bundledWebRuntime": false
+}
