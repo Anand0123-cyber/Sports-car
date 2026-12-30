@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   CI: "true"
 
@@ -77,3 +80,11 @@ jobs:
         with:
           name: Sports-Car-Simulater
           path: android/app/build/outputs/apk/debug/Sports-Car-Simulater.apk
+          compression-level: 0
+
+      - name: Publish Direct APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Sports Car Simulater Latest APK
+          files: android/app/build/outputs/apk/debug/Sports-Car-Simulater.apk
