@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Apex Run — Admin Code Generator</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; min-height: 100vh; background: #0b0f17; color: #f8fafc;
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .card {
+      width: 100%; max-width: 420px; background: #131a26; border: 1px solid #263248;
+      border-radius: 16px; padding: 22px; box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; color: #facc15; }
+    p { margin: 0 0 18px; font-size: 13px; color: #94a3b8; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin-bottom: 6px; }
+    input, select {
+      width: 100%; padding: 12px; border-radius: 10px; border: 1px solid #334155;
+      background: #0f172a; color: #fff; font-size: 15px; margin-bottom: 14px; outline: none;
+    }
+    input:focus, select:focus { border-color: #facc15; }
+    button {
+      width: 100%; padding: 13px; border: none; border-radius: 10px;
+      background: #facc15; color: #090d16; font-weight: 800; font-size: 15px;
+      cursor: pointer; transition: transform 0.1s;
+    }
+    button:active { transform: scale(0.98); }
+    .result-box {
+      margin-top: 18px; padding: 14px; border-radius: 12px;
+      background: #09131c; border: 1px dashed #38bdf8; display: none; text-align: center;
+    }
+    .code-text { font-size: 22px; font-weight: 800; letter-spacing: 1px; color: #38bdf8; margin: 6px 0 12px; }
+    .copy-btn { background: #22c55e; color: #052e16; }
+    .hidden { display: none; }
+    .err { color: #f87171; font-size: 13px; margin-bottom: 10px; display: none; }
+  </style>
+</head>
+<body>
+  <!-- Admin PIN Lock -->
+  <div class="card" id="lockScreen">
+    <h1>🔒 Apex Run Admin</h1>
+    <p>Enter your Admin PIN to unlock the reward code generator.</p>
+    <label for="pinInput">Admin PIN</label>
+    <input type="password" id="pinInput" inputmode="numeric" placeholder="Enter PIN (default: 7860)" />
+    <div class="err" id="pinErr">Incorrect PIN. Try again.</div>
+    <button onclick="unlockAdmin()">UNLOCK PANEL</button>
+  </div>
+
+  <!-- Generator Dashboard -->
+  <div class="card hidden" id="adminPanel">
+    <h1>🏎️ Apex Run Admin Panel</h1>
+    <p>Generate single-use reward codes bound to a player's ID.</p>
+
+    <label for="playerId">Player ID (from Telegram proof)</label>
+    <input type="text" id="playerId" placeholder="e.g. APEX-5397 or 5397" />
+
+    <label for="rewardSelect">Select Reward Pack</label>
+    <select id="rewardSelect">
+      <option value="C1000">+1,000 Coins (C1000)</option>
+      <option value="C5000">+5,000 Coins (C5000)</option>
+      <option value="D50">+50 Diamonds (D50)</option>
+      <option value="D250">+250 Diamonds (D250)</option>
+      <option value="D5500">+5,500 Diamonds — ₹399 Pack (D5500)</option>
+      <option value="VIP">VIP Pass + Remove Ads (VIP)</option>
+      <option value="NOADS">Remove Ads Only (NOADS)</option>
+    </select>
+
+    <button onclick="generateCode()">GENERATE UNLOCK CODE</button>
+
+    <div class="result-box" id="resultBox">
+      <div style="font-size:12px;color:#94a3b8;">Send this code to the player:</div>
+      <div class="code-text" id="generatedCode">APEX-D5500-5397</div>
+      <button class="copy-btn" onclick="copyCode()">📋 COPY CODE</button>
+    </div>
+  </div>
+
+  <script>
+    const ADMIN_PIN = "7860"; // Change this PIN to your own secret number!
+
+    function unlockAdmin() {
+      const val = document.getElementById("pinInput").value.trim();
+      if (val === ADMIN_PIN) {
+        document.getElementById("lockScreen").classList.add("hidden");
+        document.getElementById("adminPanel").classList.remove("hidden");
+      } else {
+        document.getElementById("pinErr").style.display = "block";
+      }
+    }
+
+    function generateCode() {
+      const rawId = document.getElementById("playerId").value.trim().toUpperCase();
+      const match = rawId.match(/(\d+)$/);
+      if (!match) {
+        alert("Please enter a valid Player ID (for example: APEX-5397 or 5397).");
+        return;
+      }
+      const digits = match[1];
+      const reward = document.getElementById("rewardSelect").value;
+      const finalCode = `APEX-${reward}-${digits}`;
+
+      document.getElementById("generatedCode").textContent = finalCode;
+      document.getElementById("resultBox").style.display = "block";
+    }
+
+    function copyCode() {
+      const code = document.getElementById("generatedCode").textContent;
+      navigator.clipboard.writeText(code).then(() => {
+        alert("Copied: " + code);
+      });
+    }
+  </script>
+</body>
+</html>
