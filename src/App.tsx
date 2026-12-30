@@ -24,11 +24,13 @@ import { SettingsModal } from './components/SettingsModal';
 import { Hud } from './components/Hud';
 import { FinishModal } from './components/FinishModal';
 import { LoadingScreen } from './components/LoadingScreen';
+import { CareerLevelsModal } from './components/CareerLevelsModal';
 import {
   initMonetizationBridge,
   showInterstitialAd,
   showRewardedAd,
 } from './game/monetization';
+import { initAds, AD_CONFIG } from './utils/AdManager';
 import { audioManager } from './utils/AudioManager.js';
 import { CustomTreePackInfo } from './game/foliage';
 import { CustomBuildingPackInfo } from './game/buildings';
@@ -60,9 +62,23 @@ export default function App() {
   const [storeTab, setStoreTab] = useState<StoreTab>('featured');
   const [garageOpen, setGarageOpen] = useState(false);
   const [driversOpen, setDriversOpen] = useState(false);
+  const [careerOpen, setCareerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [customTreePack, setCustomTreePack] = useState<CustomTreePackInfo | null>(null);
   const [customBuildingPack, setCustomBuildingPack] = useState<CustomBuildingPackInfo | null>(null);
+  const [adBusy, setAdBusy] = useState(false);
+  const [rewardToast, setRewardToast] = useState<string | null>(null);
+  const rewardToastTimerRef = useRef<number | null>(null);
+
+  // Preload Google AdMob normal & rewarded ads on launch (safe no-op in browsers)
+  useEffect(() => {
+    void initAds();
+    return () => {
+      if (rewardToastTimerRef.current !== null) {
+        window.clearTimeout(rewardToastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(pointer: coarse)');
@@ -72,23 +88,8 @@ export default function App() {
     return () => mq.removeEventListener('change', handler);
   }, []);
 
-  // Unlock Web Audio API cleanly on the user's first click/touch/key gesture (mobile autoplay compliant)
-  useEffect(() => {
-    const unlockOnce = () => {
-      audioManager.unlock();
-      window.removeEventListener('pointerdown', unlockOnce);
-      window.removeEventListener('touchstart', unlockOnce);
-      window.removeEventListener('keydown', unlockOnce);
-    };
-    window.addEventListener('pointerdown', unlockOnce, { passive: true });
-    window.addEventListener('touchstart', unlockOnce, { passive: true });
-    window.addEventListener('keydown', unlockOnce);
-    return () => {
-      window.removeEventListener('pointerdown', unlockOnce);
-      window.removeEventListener('touchstart', unlockOnce);
-      window.removeEventListener('keydown', unlockOnce);
-    };
-  }, []);
+  // Audio stays strictly silent and suspended on Main Menu/Garage/Countdown;
+  // it initializes & resumes only when the player starts driving after the countdown.
 
   const persistSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
@@ -158,6 +159,24 @@ export default function App() {
               unlockedCarName,
             };
 
+            // Strict sequential Career Mode unlocking (Level 1 -> 2 -> ... -> 10)
+            const completedSet = new Set<number>(prev.completedCareerLevels);
+            let nextUnlockedCareer = prev.unlockedCareerLevel;
+            let nextSelectedCareer = Math.min(prev.unlockedCareerLevel, Math.max(1, prev.selectedCareerLevel));
+            let nextChampionTrophy = prev.championTrophy;
+            if (rawSummary.careerLevelId && rawSummary.careerPassed) {
+              completedSet.add(rawSummary.careerLevelId);
+              if (rawSummary.careerLevelId === nextUnlockedCareer && nextUnlockedCareer < 10) {
+                nextUnlockedCareer = rawSummary.careerLevelId + 1;
+              }
+              if (rawSummary.careerLevelId < 10) {
+                nextSelectedCareer = Math.min(nextUnlockedCareer, rawSummary.careerLevelId + 1);
+              }
+              if (rawSummary.careerAwardedTrophy) {
+                nextChampionTrophy = true;
+              }
+            }
+
             persistSave((s) => ({
               ...s,
               credits: s.credits + creditsEarned + levelBonusCredits,
@@ -168,6 +187,10 @@ export default function App() {
               bestTimesMs: nextBestTimes,
               bestHighwayScore: nextBestHighway,
               wins: nextWins,
+              unlockedCareerLevel: nextUnlockedCareer,
+              selectedCareerLevel: nextSelectedCareer,
+              completedCareerLevels: Array.from(completedSet).sort((a, b) => a - b),
+              championTrophy: nextChampionTrophy,
             }));
             setFinishSummary(finalSummary);
             if (!prev.adFree) {
@@ -305,18 +328,36 @@ export default function App() {
     setCustomBuildingPack(null);
   }, []);
 
+  const showRewardConfirmation = useCallback((amount: number) => {
+    setRewardToast(`+${amount} Coins Earned!`);
+    if (rewardToastTimerRef.current !== null) {
+      window.clearTimeout(rewardToastTimerRef.current);
+    }
+    rewardToastTimerRef.current = window.setTimeout(() => {
+      setRewardToast(null);
+      rewardToastTimerRef.current = null;
+    }, 2800);
+  }, []);
+
   const handleClaimFreeReward = useCallback(() => {
+    if (adBusy) return;
     audioManager.unlock();
-    void showRewardedAd().then((rewarded) => {
-      if (!rewarded) return;
-      audioManager.playCoin();
-      persistSave((s) => ({
-        ...s,
-        credits: s.credits + 500,
-        lastRewardAt: Date.now(),
-      }));
-    });
-  }, [persistSave]);
+    setAdBusy(true);
+    void showRewardedAd()
+      .then((rewarded) => {
+        if (!rewarded) return;
+        audioManager.playCoin();
+        persistSave((s) => ({
+          ...s,
+          credits: s.credits + AD_CONFIG.rewardCoins,
+          lastRewardAt: Date.now(),
+        }));
+        showRewardConfirmation(AD_CONFIG.rewardCoins);
+      })
+      .finally(() => {
+        setAdBusy(false);
+      });
+  }, [adBusy, persistSave, showRewardConfirmation]);
 
   const handleUpgradeNitro = useCallback(() => {
     persistSave((s) => {
@@ -332,13 +373,8 @@ export default function App() {
   }, [persistSave]);
 
   const handleWatchAd = useCallback(() => {
-    audioManager.unlock();
-    audioManager.playCoin();
-    persistSave((s) => ({
-      ...s,
-      credits: s.credits + 500,
-    }));
-  }, [persistSave]);
+    handleClaimFreeReward();
+  }, [handleClaimFreeReward]);
 
   const handlePurchase = useCallback(
     (offer: StoreOffer) => {
@@ -467,13 +503,66 @@ export default function App() {
     setSettingsOpen(true);
   }, []);
 
-  const handlePlay = useCallback(() => {
+  const handleOpenCareer = useCallback(() => {
+    audioManager.unlock();
+    audioManager.playUiClick();
     setStoreOpen(false);
     setGarageOpen(false);
     setDriversOpen(false);
+    setSettingsOpen(false);
+    engineRef.current?.setGarageOpen(false);
+    setCareerOpen(true);
+  }, []);
+
+  const handleSelectCareerLevel = useCallback(
+    (levelId: number) => {
+      if (levelId < 1 || levelId > saveRef.current.unlockedCareerLevel) return;
+      audioManager.unlock();
+      audioManager.playUiClick();
+      persistSave((s) => ({
+        ...s,
+        selectedCareerLevel: Math.min(s.unlockedCareerLevel, Math.max(1, levelId)),
+      }));
+      engineRef.current?.setCareerLevel(levelId);
+    },
+    [persistSave]
+  );
+
+  const handleStartCareerLevel = useCallback(
+    (levelId: number) => {
+      if (levelId < 1 || levelId > saveRef.current.unlockedCareerLevel) return;
+      audioManager.unlock();
+      audioManager.playUiClick();
+      persistSave((s) => ({
+        ...s,
+        selectedCareerLevel: Math.min(s.unlockedCareerLevel, Math.max(1, levelId)),
+      }));
+      setStoreOpen(false);
+      setGarageOpen(false);
+      setDriversOpen(false);
+      setCareerOpen(false);
+      setSettingsOpen(false);
+      engineRef.current?.setGarageOpen(false);
+      setFinishSummary(null);
+      engineRef.current?.setCareerLevel(levelId);
+      engineRef.current?.startRace(true);
+    },
+    [persistSave]
+  );
+
+  const handlePlay = useCallback(() => {
+    const activeLvl = Math.min(
+      saveRef.current.unlockedCareerLevel,
+      Math.max(1, saveRef.current.selectedCareerLevel)
+    );
+    setStoreOpen(false);
+    setGarageOpen(false);
+    setDriversOpen(false);
+    setCareerOpen(false);
     engineRef.current?.setGarageOpen(false);
     setSettingsOpen(false);
     setFinishSummary(null);
+    engineRef.current?.setCareerLevel(activeLvl);
     engineRef.current?.startRace(false);
   }, []);
 
@@ -485,6 +574,9 @@ export default function App() {
   const handleReturnToMenu = useCallback(() => {
     setFinishSummary(null);
     engineRef.current?.returnToMenu();
+    if (!saveRef.current.adFree) {
+      void showInterstitialAd();
+    }
   }, []);
 
   const handlePauseToggle = useCallback(() => {
@@ -498,6 +590,18 @@ export default function App() {
 
   const handleTouchInput = useCallback((patch: Partial<ControlInput>) => {
     engineRef.current?.setTouchInput(patch);
+  }, []);
+
+  const handleShiftUp = useCallback(() => {
+    engineRef.current?.shiftGearUp();
+  }, []);
+
+  const handleShiftDown = useCallback(() => {
+    engineRef.current?.shiftGearDown();
+  }, []);
+
+  const handleToggleTransmission = useCallback(() => {
+    engineRef.current?.toggleTransmissionMode();
   }, []);
 
   const handleLoadingComplete = useCallback(() => {
@@ -551,18 +655,28 @@ export default function App() {
         </div>
       )}
 
-      {phase === 'menu' && !garageOpen && !driversOpen && (
+      {phase === 'menu' && !garageOpen && !driversOpen && !careerOpen && (
         <HomeFrontPage
           save={save}
           onOpenSettings={handleOpenSettings}
           onOpenStore={handleOpenStore}
           onOpenGarage={handleOpenGarage}
           onOpenDrivers={handleOpenDrivers}
+          onOpenCareer={handleOpenCareer}
           onSelectDriver={handleSelectDriver}
           onClaimFreeReward={handleClaimFreeReward}
           onDriveNow={handlePlay}
           onOrbitShowroom={handleOrbitShowroom}
           onShowroomDragState={handleShowroomDragState}
+        />
+      )}
+
+      {phase === 'menu' && careerOpen && (
+        <CareerLevelsModal
+          save={save}
+          onSelectLevel={handleSelectCareerLevel}
+          onPlayLevel={handleStartCareerLevel}
+          onClose={() => setCareerOpen(false)}
         />
       )}
 
@@ -627,6 +741,7 @@ export default function App() {
           onImportBuildingGlb={handleImportBuildingGlb}
           onResetBuildings={handleResetBuildings}
           onToggleMute={handleToggleMute}
+          onChangeVolume={handleChangeVolume}
           onResetProgress={handleResetProgress}
           onClose={() => setSettingsOpen(false)}
         />
@@ -635,6 +750,8 @@ export default function App() {
       {hud && (phase === 'countdown' || phase === 'racing' || phase === 'paused') && (
         <Hud
           hud={hud}
+          coins={save.credits}
+          adBusy={adBusy}
           isTouch={isTouch}
           onPauseToggle={handlePauseToggle}
           onCycleCamera={handleCycleCamera}
@@ -642,7 +759,11 @@ export default function App() {
           onChangeVolume={handleChangeVolume}
           onRestart={handleRestartRace}
           onMenu={handleReturnToMenu}
+          onWatchAdCoins={handleClaimFreeReward}
           onTouchInput={handleTouchInput}
+          onShiftUp={handleShiftUp}
+          onShiftDown={handleShiftDown}
+          onToggleTransmission={handleToggleTransmission}
         />
       )}
 
@@ -650,9 +771,27 @@ export default function App() {
         <FinishModal
           summary={finishSummary}
           adFree={save.adFree}
+          adBusy={adBusy}
+          onWatchAdCoins={handleClaimFreeReward}
+          onNextLevel={handleStartCareerLevel}
           onRaceAgain={handleRestartRace}
           onReturnToGarage={handleReturnToMenu}
         />
+      )}
+
+      {rewardToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed left-1/2 top-5 z-50 -translate-x-1/2 flex items-center gap-2.5 rounded-2xl border border-amber-300/70 bg-zinc-950/92 px-5 py-3 text-amber-200 shadow-[0_12px_40px_rgba(245,158,11,0.38)] backdrop-blur-md animate-bounce"
+        >
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-amber-400 text-zinc-950 text-xs font-extrabold">
+            +
+          </span>
+          <span className="font-display text-base sm:text-lg font-bold tracking-wide text-white">
+            {rewardToast}
+          </span>
+        </div>
       )}
 
       {showLoading && (

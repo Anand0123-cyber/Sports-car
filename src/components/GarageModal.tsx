@@ -12,6 +12,7 @@ import {
   Star,
   Sticker,
   UserRound,
+  Video,
   Volume2,
   VolumeX,
   Wrench,
@@ -131,8 +132,8 @@ export function GarageModal({
             onClick={onWatchAdCoins}
             className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/20 backdrop-blur-xl px-3 py-1.5 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-500/35 cursor-pointer"
           >
-            <Play className="h-3 w-3 fill-amber-300 text-amber-300" />
-            Watch Ad +500
+            <Video className="h-3.5 w-3.5 text-amber-300" />
+            Watch &amp; Earn +500 Coins
           </button>
           <button
             type="button"

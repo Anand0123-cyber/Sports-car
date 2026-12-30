@@ -32,12 +32,16 @@ export const DEFAULT_SAVE: SaveData = {
   selectedTrack: 'amalfi',
   selectedMode: 'circuit',
   muted: false,
-  volume: 0.72,
+  volume: 1.0,
   bestTimesMs: {},
   bestHighwayScore: 0,
   wins: 0,
   customization: { ...DEFAULT_CUSTOMIZATION },
   upgrades: { ...DEFAULT_UPGRADES },
+  unlockedCareerLevel: 1,
+  selectedCareerLevel: 1,
+  completedCareerLevels: [],
+  championTrophy: false,
 };
 
 const safeInt = (val: unknown, fallback: number, min = 0): number =>
@@ -114,12 +118,29 @@ export function loadSave(): SaveData {
       volume:
         typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
           ? Math.max(0, Math.min(1, parsed.volume))
-          : 0.72,
+          : 1.0,
       bestTimesMs: parsed.bestTimesMs && typeof parsed.bestTimesMs === 'object' ? { ...parsed.bestTimesMs } : {},
       bestHighwayScore: safeInt(parsed.bestHighwayScore, 0),
       wins: safeInt(parsed.wins, 0),
       customization,
       upgrades,
+      ...(() => {
+        const unlockedCareerLevel = Math.min(10, safeInt(parsed.unlockedCareerLevel, 1, 1));
+        const selectedCareerLevel = Math.min(
+          unlockedCareerLevel,
+          safeInt(parsed.selectedCareerLevel, unlockedCareerLevel, 1)
+        );
+        return { unlockedCareerLevel, selectedCareerLevel };
+      })(),
+      completedCareerLevels: Array.isArray(parsed.completedCareerLevels)
+        ? Array.from(
+            new Set(
+              parsed.completedCareerLevels
+                .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 10)
+            )
+          ).sort((a, b) => a - b)
+        : [],
+      championTrophy: Boolean(parsed.championTrophy),
     };
   } catch {
     return { ...DEFAULT_SAVE, customization: { ...DEFAULT_CUSTOMIZATION }, upgrades: { ...DEFAULT_UPGRADES } };

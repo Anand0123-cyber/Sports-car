@@ -1,10 +1,13 @@
-import { RotateCcw, Trophy } from 'lucide-react';
+import { ChevronsRight, Coins, RotateCcw, Trophy, Video } from 'lucide-react';
 import { FinishSummary } from '../game/types';
 import { AdSlot } from './AdSlot';
 
 interface FinishModalProps {
   summary: FinishSummary;
   adFree: boolean;
+  adBusy?: boolean;
+  onWatchAdCoins: () => void;
+  onNextLevel?: (levelId: number) => void;
   onRaceAgain: () => void;
   onReturnToGarage: () => void;
 }
@@ -19,7 +22,15 @@ function formatTime(ms: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}.${hundredths.toString().padStart(2, '0')}`;
 }
 
-export function FinishModal({ summary, adFree, onRaceAgain, onReturnToGarage }: FinishModalProps) {
+export function FinishModal({
+  summary,
+  adFree,
+  adBusy = false,
+  onWatchAdCoins,
+  onNextLevel,
+  onRaceAgain,
+  onReturnToGarage,
+}: FinishModalProps) {
   const ordinal = (n: number) => {
     if (n === 1) return '1st';
     if (n === 2) return '2nd';
@@ -27,8 +38,14 @@ export function FinishModal({ summary, adFree, onRaceAgain, onReturnToGarage }: 
     return `${n}th`;
   };
 
-  const headline =
-    summary.mode === 'circuit'
+  const isCareer = typeof summary.careerLevelId === 'number' && summary.careerLevelId > 0;
+  const careerPassed = Boolean(summary.careerPassed);
+
+  const headline = isCareer
+    ? careerPassed
+      ? `Level ${summary.careerLevelId} cleared!`
+      : `Level ${summary.careerLevelId} failed`
+    : summary.mode === 'circuit'
       ? `${ordinal(summary.position)} place`
       : 'Run complete';
 
@@ -38,15 +55,44 @@ export function FinishModal({ summary, adFree, onRaceAgain, onReturnToGarage }: 
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-zinc-400">
-              {summary.mode === 'circuit' ? 'Grand Circuit' : 'Endless Highway'}
-              {summary.newBest ? ' · New record' : ''}
+              {isCareer
+                ? `${summary.careerTitle ?? ''} · ${summary.careerGoalLabel ?? ''}`
+                : summary.mode === 'circuit'
+                  ? 'Grand Circuit'
+                  : 'Endless Highway'}
+              {!isCareer && summary.newBest ? ' · New record' : ''}
             </p>
-            <h2 className="mt-1 font-display text-4xl font-bold leading-tight">{headline}</h2>
+            <h2
+              className={`mt-1 font-display text-3xl sm:text-4xl font-bold leading-tight ${
+                isCareer ? (careerPassed ? 'text-emerald-300' : 'text-red-300') : 'text-white'
+              }`}
+            >
+              {headline}
+            </h2>
           </div>
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-500/15 text-amber-400 shrink-0">
+          <div
+            className={`flex h-11 w-11 items-center justify-center rounded-xl border shrink-0 ${
+              isCareer && !careerPassed
+                ? 'border-red-400/35 bg-red-500/15 text-red-300'
+                : 'border-amber-400/30 bg-amber-500/15 text-amber-400'
+            }`}
+          >
             <Trophy className="h-5 w-5" />
           </div>
         </div>
+
+        {isCareer && !careerPassed && summary.careerFailReason && (
+          <div className="mt-3 rounded-lg border border-red-400/35 bg-red-500/12 px-3.5 py-2 text-xs font-medium text-red-200">
+            {summary.careerFailReason}
+          </div>
+        )}
+
+        {summary.careerAwardedTrophy && (
+          <div className="mt-3 flex items-center gap-2.5 rounded-lg border border-yellow-300/60 bg-yellow-400/15 px-3.5 py-2.5 text-sm font-semibold text-yellow-200">
+            <Trophy className="h-4 w-4 text-yellow-300 shrink-0" />
+            Apex Champion Trophy unlocked!
+          </div>
+        )}
 
         <div className="mt-5 grid grid-cols-2 gap-3 border-y border-white/10 py-4 tabular-nums">
           {summary.mode === 'circuit' ? (
@@ -100,19 +146,44 @@ export function FinishModal({ summary, adFree, onRaceAgain, onReturnToGarage }: 
           </div>
         )}
 
-        <div className="mt-5 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={onWatchAdCoins}
+          disabled={adBusy}
+          className="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/60 bg-gradient-to-r from-amber-500/25 via-amber-400/20 to-orange-500/25 px-4 py-2.5 text-sm font-bold text-amber-200 transition-colors hover:from-amber-500/35 hover:to-orange-500/35 disabled:opacity-60 active:scale-[0.98] cursor-pointer"
+        >
+          <Video className="h-4 w-4 text-amber-300" />
+          <Coins className="h-4 w-4 text-amber-300" />
+          {adBusy ? 'Loading Ad...' : 'Watch & Earn +500 Coins'}
+        </button>
+
+        <div className="mt-3 flex items-center gap-2.5">
+          {isCareer && careerPassed && summary.careerNextLevelId && onNextLevel && (
+            <button
+              type="button"
+              onClick={() => onNextLevel(summary.careerNextLevelId!)}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-400 px-4 py-3 font-display italic text-sm font-bold text-zinc-950 uppercase transition-colors hover:bg-emerald-300 cursor-pointer"
+            >
+              Next Level
+              <ChevronsRight className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onRaceAgain}
-            className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-3 font-display italic text-sm font-bold text-zinc-950 uppercase transition-colors hover:bg-amber-300 cursor-pointer"
+            className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 font-display italic text-sm font-bold uppercase transition-colors cursor-pointer ${
+              isCareer && careerPassed && summary.careerNextLevelId && onNextLevel
+                ? 'border border-amber-400/45 bg-amber-500/18 text-amber-200 hover:bg-amber-500/30'
+                : 'flex-1 bg-amber-400 text-zinc-950 hover:bg-amber-300'
+            }`}
           >
             <RotateCcw className="h-4 w-4" />
-            Race again
+            {isCareer ? 'Retry' : 'Race again'}
           </button>
           <button
             type="button"
             onClick={onReturnToGarage}
-            className="rounded-xl border border-white/15 bg-zinc-900 px-5 py-3 text-sm font-medium text-zinc-100 transition-colors hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+            className="rounded-xl border border-white/15 bg-zinc-900 px-4 py-3 text-sm font-medium text-zinc-100 transition-colors hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
           >
             Home
           </button>

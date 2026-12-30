@@ -4,6 +4,7 @@ export type TrackId = 'amalfi' | 'alpine' | 'tokyo';
 export type CarId = 'veloce' | 'stratos' | 'hyperion';
 export type CameraMode = 'chase' | 'cockpit' | 'hood' | 'far';
 export type DriverId = 'pro_racer' | 'street_driver' | 'stunt_specialist';
+export type TransmissionMode = 'auto' | 'manual';
 
 export interface DriverSpec {
   id: DriverId;
@@ -249,7 +250,7 @@ export const CAR_SPECS: CarSpec[] = [
     id: 'veloce',
     name: 'Bugatti EB110 SS',
     classLabel: 'Quad-Turbo V12',
-    topSpeedKmh: 348,
+    topSpeedKmh: 346,
     acceleration: 1.12,
     handling: 1.08,
     nitroPower: 1.14,
@@ -264,7 +265,7 @@ export const CAR_SPECS: CarSpec[] = [
     id: 'stratos',
     name: 'Ferrari 458',
     classLabel: 'V8 GT',
-    topSpeedKmh: 325,
+    topSpeedKmh: 340,
     acceleration: 1.06,
     handling: 1.14,
     nitroPower: 1.06,
@@ -279,7 +280,7 @@ export const CAR_SPECS: CarSpec[] = [
     id: 'hyperion',
     name: 'Bugatti EB110 LM',
     classLabel: 'Track Edition',
-    topSpeedKmh: 372,
+    topSpeedKmh: 350,
     acceleration: 1.22,
     handling: 1.16,
     nitroPower: 1.24,
@@ -382,8 +383,11 @@ export interface HudSnapshot {
   mode: GameMode;
   speedKmh: number;
   gear: number;
+  gearLabel: string;
+  transmissionMode: TransmissionMode;
   rpmRatio: number; // 0-1
   nitro: number; // 0-1
+  nitroFuel: number; // 0-100
   nitroActive: boolean;
   drifting: boolean;
   position: number;
@@ -406,6 +410,12 @@ export interface HudSnapshot {
   muted: boolean;
   volume: number;
   finishSummary: FinishSummary | null;
+  careerLevelId: number | null;
+  careerTitle: string | null;
+  careerGoalLabel: string | null;
+  careerGoalProgress: string | null;
+  careerGoalStatus: 'active' | 'done' | 'failed';
+  careerTimeLeftSec: number | null;
 }
 
 export interface FinishSummary {
@@ -424,6 +434,19 @@ export interface FinishSummary {
   newLevel: number;
   newBest: boolean;
   unlockedCarName: string | null;
+  careerLevelId?: number | null;
+  careerTitle?: string | null;
+  careerGoalLabel?: string | null;
+  careerPassed?: boolean;
+  careerFailReason?: string | null;
+  careerRewardCoins?: number;
+  careerAlreadyClaimed?: boolean;
+  careerNextLevelId?: number | null;
+  careerAwardedTrophy?: boolean;
+  careerCollisions?: number;
+  careerNitroUses?: number;
+  careerPeakSpeedKmh?: number;
+  careerHyperSpeedSec?: number;
 }
 
 export interface SaveData {
@@ -449,6 +472,10 @@ export interface SaveData {
   wins: number;
   customization: CarCustomization;
   upgrades: CarUpgrades;
+  unlockedCareerLevel: number; // 1..10
+  selectedCareerLevel: number; // 1..unlockedCareerLevel
+  completedCareerLevels: number[];
+  championTrophy: boolean;
 }
 
 export interface ControlInput {

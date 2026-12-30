@@ -21,6 +21,7 @@ import {
   PAINT_SWATCHES,
   TRACK_SPECS,
   TrackId,
+  TransmissionMode,
 } from './types';
 import {
   applyCustomizationToRig,
@@ -40,6 +41,12 @@ import { audioManager } from '../utils/AudioManager.js';
 import { assetManager } from './AssetManager';
 import { CustomTreePackInfo, loadGlbFromFile } from './foliage';
 import { CustomBuildingPackInfo } from './buildings';
+import {
+  buildCareerHudState,
+  CareerLevelSpec,
+  evaluateCareerObjective,
+  getCareerLevel,
+} from './career';
 import {
   CabinMetrics,
   computeCabinMetrics,
@@ -203,11 +210,25 @@ export class ApexGameEngine {
   private playerDriftAngle = 0;
   private playerDrifting = false;
   private playerNitro = 1.0;
+  private nitroFuel = 100; // 0..100 tank (drains in ~3.5s, refills in ~9s)
+  private nitroDepletedLock = false;
   private nitroLevel = 1;
   private playerNitroActive = false;
   private boostPadTimer = 0;
   private shakeIntensity = 0;
   private hitCooldown = 0;
+  private transmissionMode: TransmissionMode = 'auto';
+  private manualGear = 1; // -1 = R, 0 = N, 1..6 = forward gears
+  private reverseSpeedKmh = 0;
+
+  // Career Mode state & per-race mission metrics
+  private activeCareerLevel: CareerLevelSpec | null = null;
+  private careerNitroUses = 0;
+  private careerPrevManualNitro = false;
+  private careerPeakSpeedKmh = 0;
+  private careerCollisions = 0;
+  private careerHyperSpeedSec = 0;
+  private careerTimedOut = false;
 
   private lap = 1;
   private lapStartMs = 0;
@@ -385,12 +406,12 @@ export class ApexGameEngine {
 
     this.shadowTexture = createContactShadowTexture();
 
-    // Instanced particle pool for drift smoke + sparks
-    const pGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
+    // Instanced particle pool for drift smoke, sparks & subtle exhaust wisps (smooth spheres, no boxy cubes)
+    const pGeo = new THREE.SphereGeometry(0.18, 7, 6);
     const pMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.58,
       depthWrite: false,
     });
     const particleMesh = new THREE.InstancedMesh(pGeo, pMat, this.particleCount);
@@ -504,6 +525,15 @@ export class ApexGameEngine {
     }
     if (down && code === 'KeyM') {
       this.toggleMute();
+    }
+    if (down && (this.phase === 'racing' || this.phase === 'countdown')) {
+      if (code === 'KeyE' || code === 'BracketRight' || code === 'Period') {
+        this.shiftGearUp();
+      } else if (code === 'KeyQ' || code === 'BracketLeft' || code === 'Comma') {
+        this.shiftGearDown();
+      } else if (code === 'KeyG') {
+        this.toggleTransmissionMode();
+      }
     }
   }
 
@@ -919,7 +949,7 @@ export class ApexGameEngine {
           prevS: ts,
           lateral: lane,
           lateralVel: 0,
-          speedKmh: 92 + (i % 3) * 18,
+          speedKmh: 115 + (i % 3) * 28,
           lap: 1,
           totalProgress: 0,
           steerAngle: 0,
@@ -942,6 +972,8 @@ export class ApexGameEngine {
     this.playerDriftAngle = 0;
     this.playerDrifting = false;
     this.playerNitro = 1.0;
+    this.nitroFuel = 100;
+    this.nitroDepletedLock = false;
     this.playerNitroActive = false;
     this.boostPadTimer = 0;
     this.lap = 1;
@@ -953,7 +985,13 @@ export class ApexGameEngine {
     this.combo = 1;
     this.comboTimer = 0;
     this.nearMisses = 0;
-    this.timeLeftSec = 60;
+    this.timeLeftSec = this.activeCareerLevel?.timeLimitSec ?? 60;
+    this.careerNitroUses = 0;
+    this.careerPrevManualNitro = false;
+    this.careerPeakSpeedKmh = 0;
+    this.careerCollisions = 0;
+    this.careerHyperSpeedSec = 0;
+    this.careerTimedOut = false;
     this.finishSummary = null;
     this.shakeIntensity = 0;
     this.hitCooldown = 0;
@@ -1083,9 +1121,23 @@ export class ApexGameEngine {
     this.garageTargetGoal = new THREE.Vector3().copy(p).add(lookOffset);
   }
 
+  public setCareerLevel(levelId: number | null): void {
+    const spec = getCareerLevel(levelId);
+    this.activeCareerLevel = spec;
+    if (spec) {
+      this.mode = 'circuit';
+      if (this.trackId !== spec.trackId) {
+        this.setSelection({ trackId: spec.trackId, mode: 'circuit' });
+      }
+    }
+    this.emitHud();
+  }
+
   public startRace(skipCutscene = false): void {
     this.audio.unlock();
     this.audio.resetGearbox();
+    this.manualGear = 1;
+    this.reverseSpeedKmh = 0;
     this.garageOpen = false;
     this.orbitControls.enabled = false;
     this.garagePresetGoal = null;
@@ -1125,7 +1177,9 @@ export class ApexGameEngine {
   }
 
   private enterRaceCountdown(): void {
-    this.audio.resumeLoops();
+    // Keep audio completely silent (gain = 0, AudioContext suspended) until countdown finishes
+    this.audio.pauseLoops();
+    this.audio.setAmbientContext('paused');
     this.phase = 'countdown';
     if (this.doorHingeRig) {
       this.doorHingeRig.pivot.rotation.y = 0;
@@ -1180,6 +1234,7 @@ export class ApexGameEngine {
     this.resetGridPositions();
     this.syncDriverHeadVisibility();
     this.audio.pauseLoops();
+    this.audio.setAmbientContext('paused');
     this.emitHud();
   }
 
@@ -1187,10 +1242,14 @@ export class ApexGameEngine {
     if (paused && this.phase === 'racing') {
       this.phase = 'paused';
       this.audio.pauseLoops();
+      this.audio.setAmbientContext('paused');
       this.emitHud();
     } else if (!paused && this.phase === 'paused') {
       this.phase = 'racing';
       this.audio.resumeLoops();
+      this.audio.setAmbientContext(
+        this.getTrackSpec().isNight ? 'night' : this.mode === 'highway' ? 'cruise' : 'race'
+      );
       this.lastTime = performance.now();
       this.emitHud();
     }
@@ -1225,6 +1284,54 @@ export class ApexGameEngine {
   public setVolume(volume: number): void {
     this.audio.setVolume(volume);
     this.emitHud();
+  }
+
+  public shiftGearUp(): void {
+    const prev = this.manualGear;
+    if (this.transmissionMode === 'auto') {
+      this.transmissionMode = 'manual';
+      const base = this.playerSpeedKmh < 1 && !this.input.throttle ? 0 : this.liveGear;
+      this.manualGear = Math.min(6, base + 1);
+    } else {
+      this.manualGear = Math.min(6, this.manualGear + 1);
+    }
+    this.liveGear = this.manualGear;
+    if (this.manualGear !== prev) this.audio.triggerSoftGearShift(true);
+    this.emitHud();
+  }
+
+  public shiftGearDown(): void {
+    const prev = this.manualGear;
+    if (this.transmissionMode === 'auto') {
+      this.transmissionMode = 'manual';
+      const base = this.playerSpeedKmh < 1 && !this.input.throttle ? 0 : this.liveGear;
+      this.manualGear = Math.max(-1, base - 1);
+    } else {
+      this.manualGear = Math.max(-1, this.manualGear - 1);
+    }
+    this.liveGear = this.manualGear;
+    if (this.manualGear !== prev) this.audio.triggerSoftGearShift(false);
+    this.emitHud();
+  }
+
+  public toggleTransmissionMode(): TransmissionMode {
+    if (this.transmissionMode === 'auto') {
+      this.transmissionMode = 'manual';
+      this.manualGear = this.playerSpeedKmh < 1 && !this.input.throttle ? 0 : Math.max(1, Math.min(6, this.liveGear));
+      this.liveGear = this.manualGear;
+    } else {
+      this.transmissionMode = 'auto';
+      this.reverseSpeedKmh = 0;
+      this.liveGear = Math.max(1, Math.min(6, this.manualGear > 0 ? this.manualGear : 1));
+    }
+    this.emitHud();
+    return this.transmissionMode;
+  }
+
+  private getGearLabel(gear: number): string {
+    if (gear <= -1) return 'R';
+    if (gear === 0) return 'N';
+    return String(Math.min(6, gear));
   }
 
   public async loadCustomTreePack(file: File): Promise<CustomTreePackInfo> {
@@ -1380,15 +1487,15 @@ export class ApexGameEngine {
 
   private getGearAndRpm(): { gear: number; rpmRatio: number } {
     const car = this.getCarSpec();
-    const ratio = THREE.MathUtils.clamp(this.playerSpeedKmh / car.topSpeedKmh, 0, 1.15);
-    const thresholds = [0, 0.16, 0.34, 0.54, 0.74, 0.92, 1.2];
+    const ratio = THREE.MathUtils.clamp(this.playerSpeedKmh / Math.max(car.topSpeedKmh, 1), 0, 1.65);
+    const thresholds = [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1.68];
     let gear = 1;
     for (let i = 0; i < 6; i++) {
       if (ratio >= thresholds[i]) gear = i + 1;
     }
     const low = thresholds[gear - 1];
     const high = thresholds[gear];
-    const rpmRatio = THREE.MathUtils.clamp((ratio - low) / Math.max(high - low, 0.05), 0.18, 1.0);
+    const rpmRatio = THREE.MathUtils.clamp((ratio - low) / Math.max(high - low, 0.08), 0.16, 1.0);
     return { gear, rpmRatio };
   }
 
@@ -1401,15 +1508,44 @@ export class ApexGameEngine {
     return rank;
   }
 
-  private finishRace(): void {
+  private finishRace(timedOut = false): void {
     this.phase = 'finished';
     this.audio.pauseLoops();
-    this.audio.playFinish();
+    this.audio.setAmbientContext('paused');
     const pos = this.computeStanding();
-    const credits =
+    const baseCredits =
       this.mode === 'circuit'
         ? Math.max(150, (7 - pos) * 180)
         : Math.max(100, Math.round(this.score * 0.14));
+
+    let careerFields: Partial<FinishSummary> = { careerLevelId: null };
+    if (this.activeCareerLevel) {
+      const evalRes = evaluateCareerObjective(this.activeCareerLevel, {
+        position: pos,
+        completedLaps: !timedOut,
+        timedOut,
+        raceTimeMs: this.raceTimeMs,
+        nitroUses: this.careerNitroUses,
+        peakSpeedKmh: this.careerPeakSpeedKmh,
+        collisions: this.careerCollisions,
+        hyperSpeedSec: this.careerHyperSpeedSec,
+      });
+      careerFields = {
+        careerLevelId: this.activeCareerLevel.id,
+        careerTitle: this.activeCareerLevel.title,
+        careerGoalLabel: this.activeCareerLevel.goalSummary,
+        careerPassed: evalRes.passed,
+        careerFailReason: evalRes.reason,
+        careerRewardCoins: this.activeCareerLevel.rewardCoins,
+        careerNextLevelId:
+          evalRes.passed && this.activeCareerLevel.id < 10 ? this.activeCareerLevel.id + 1 : null,
+        careerAwardedTrophy: evalRes.passed && Boolean(this.activeCareerLevel.awardsTrophy),
+        careerCollisions: this.careerCollisions,
+        careerNitroUses: this.careerNitroUses,
+        careerPeakSpeedKmh: Math.round(this.careerPeakSpeedKmh),
+        careerHyperSpeedSec: Number(this.careerHyperSpeedSec.toFixed(1)),
+      };
+    }
 
     const summary: FinishSummary = {
       mode: this.mode,
@@ -1420,13 +1556,18 @@ export class ApexGameEngine {
       score: Math.round(this.score),
       distanceKm: Number(this.distanceKm.toFixed(2)),
       nearMisses: this.nearMisses,
-      creditsEarned: credits,
+      creditsEarned: this.activeCareerLevel
+        ? careerFields.careerPassed
+          ? this.activeCareerLevel.rewardCoins
+          : Math.round(baseCredits * 0.35)
+        : baseCredits,
       wrenchesEarned: this.mode === 'circuit' ? Math.max(5, (7 - pos) * 8) : Math.max(4, Math.floor(this.score / 500)),
       xpEarned: this.mode === 'circuit' ? Math.max(25, (7 - pos) * 20) : Math.max(20, Math.floor(this.score / 250)),
       leveledUp: false,
       newLevel: 1,
       newBest: false,
       unlockedCarName: null,
+      ...careerFields,
     };
     this.finishSummary = summary;
     this.callbacks.onFinish(summary);
@@ -1601,11 +1742,15 @@ export class ApexGameEngine {
       if (sec <= 3 && sec >= 1 && sec < this.lastCountdownBeep) {
         this.lastCountdownBeep = sec;
         this.setStartLights(4 - sec);
-        this.audio.playCountdown(false);
       }
       if (this.countdownTimer <= 0) {
         this.phase = 'racing';
         this.setStartLights(4);
+        // Unmute and smoothly fade in driving audio ONLY once the countdown finishes and driving begins
+        this.audio.setAmbientContext(
+          this.getTrackSpec().isNight ? 'night' : this.mode === 'highway' ? 'cruise' : 'race'
+        );
+        this.audio.resumeLoops();
         this.audio.playCountdown(true);
         this.triggerCallout('Go!');
       }
@@ -1615,16 +1760,21 @@ export class ApexGameEngine {
       this.updateCamera(dt, false);
       this.updateShadowTarget();
       const cdState = this.audio.updateEngine({
-        active: true,
-        speedKmh: this.input.throttle ? 42 : 0,
+        active: false,
+        speedKmh: 0,
         topSpeedKmh: carSpec.topSpeedKmh,
-        throttle: this.input.throttle,
+        throttle: false,
         drifting: false,
         nitroActive: false,
         lateralVel: 0,
       });
-      this.liveGear = cdState.gear;
-      this.liveRpmRatio = cdState.rpmRatio;
+      if (this.transmissionMode === 'auto') {
+        this.liveGear = this.input.throttle ? cdState.gear : 0;
+        this.liveRpmRatio = this.input.throttle ? Math.max(0.35, cdState.rpmRatio) : 0.14;
+      } else {
+        this.liveGear = this.manualGear;
+        this.liveRpmRatio = this.input.throttle ? 0.62 : 0.14;
+      }
       return;
     }
 
@@ -1651,69 +1801,153 @@ export class ApexGameEngine {
     const handleMult = 1 + (this.upgrades.handling - 1) * 0.065;
     const nitroStar = this.upgrades.nitro - 1;
 
-    // Nitro logic (scaled by nitroLevel store boost + 1..5 star Garage upgrade!)
-    const canNitro = this.input.nitro && this.playerNitro > 0.04 && this.playerSpeedKmh > 60;
-    this.playerNitroActive = canNitro || this.boostPadTimer > 0;
-    const burnRate = Math.max(0.1, 0.28 - (this.nitroLevel - 1) * 0.04 - nitroStar * 0.025);
-    if (canNitro) {
-      this.playerNitro = Math.max(0, this.playerNitro - dt * burnRate);
-    } else if (!this.playerDrifting) {
-      this.playerNitro = Math.min(1, this.playerNitro + dt * (0.04 + nitroStar * 0.01));
+    // Limited auto-refilling Nitro fuel tank (0..100):
+    // - Drains in ~3.5s from full to empty (100 / 3.5 ≈ 28.57/s)
+    // - Automatically stops at 0 until recharged
+    // - Auto-refills slowly in ~9s from 0 to 100 (100 / 9 ≈ 11.11/s) when not boosting
+    const wantsManualNitro = this.input.nitro;
+    if (this.nitroFuel <= 0) {
+      this.nitroFuel = 0;
+      this.nitroDepletedLock = true;
+    } else if (this.nitroDepletedLock && (!wantsManualNitro || this.nitroFuel >= 15)) {
+      this.nitroDepletedLock = false;
     }
 
-    // Longitudinal speed curve
-    const nitroBonus = 1.2 + (this.nitroLevel - 1) * 0.06 + nitroStar * 0.045;
-    const topSpeed =
-      carSpec.topSpeedKmh *
-      speedMult *
-      (this.playerNitroActive ? nitroBonus * (carSpec.nitroPower * 0.92 + 0.08) : 1.0);
-    const wantsGas = this.input.throttle || this.boostPadTimer > 0 || (this.mode === 'highway' && !this.input.brake);
-    if (this.playerNitroActive) {
-      this.playerSpeedKmh += (165 * carSpec.acceleration * accelMult + (topSpeed - this.playerSpeedKmh) * 0.95) * dt;
-    } else if (this.input.brake && this.playerSpeedKmh > 20) {
-      this.playerSpeedKmh -= 165 * dt;
-    } else if (wantsGas) {
-      const accelCurve = (1 - Math.pow(this.playerSpeedKmh / Math.max(topSpeed, 1), 1.65));
-      this.playerSpeedKmh += Math.max(14, 118 * carSpec.acceleration * accelMult * accelCurve) * dt;
+    const canManualNitro = wantsManualNitro && !this.nitroDepletedLock && this.nitroFuel > 0;
+    if (canManualNitro && !this.careerPrevManualNitro) {
+      this.careerNitroUses += 1;
+    }
+    this.careerPrevManualNitro = canManualNitro;
+    this.playerNitroActive = canManualNitro || this.boostPadTimer > 0;
+
+    if (canManualNitro) {
+      this.nitroFuel = Math.max(0, this.nitroFuel - (100 / 3.5) * dt);
+      if (this.nitroFuel <= 0) {
+        this.nitroDepletedLock = true;
+      }
     } else {
-      // Natural engine braking & drag
-      this.playerSpeedKmh -= (24 + this.playerSpeedKmh * 0.14) * dt;
+      this.nitroFuel = Math.min(100, this.nitroFuel + (100 / 9.0) * dt);
+    }
+    this.playerNitro = this.nitroFuel / 100;
+
+    // Hypercar speed curve:
+    // - Normal driving (GAS without Nitro): smoothly climbs gears 1–6 to ~340–350 KM/H
+    // - Nitro Boost active: surges into 450–550 KM/H (peaking 525–550 KM/H)
+    // - Smoothly decelerates back down toward ~350 KM/H when Nitro ends or tank hits 0
+    const normalTopSpeed = Math.min(350, carSpec.topSpeedKmh + (this.upgrades.speed - 1) * 1.5);
+    const nitroTopSpeed = Math.min(550, 525 + (this.nitroLevel - 1) * 7.5 + nitroStar * 2.5);
+    const baseTopSpeed = this.playerNitroActive ? nitroTopSpeed : normalTopSpeed;
+
+    // Even manual gear ceilings across 0–350 KM/H (6th gear extends to nitroTopSpeed during boost)
+    const manualGearMaxFractions = [0, 0.17, 0.34, 0.5, 0.67, 0.84, 1.0];
+    const effectiveMaxSpeed =
+      this.transmissionMode === 'manual' && this.manualGear >= 1
+        ? this.manualGear === 6
+          ? baseTopSpeed
+          : normalTopSpeed * manualGearMaxFractions[this.manualGear]
+        : baseTopSpeed;
+    const topSpeed = this.playerNitroActive ? nitroTopSpeed : Math.max(this.playerSpeedKmh, normalTopSpeed);
+    const wantsGas =
+      this.input.throttle ||
+      this.boostPadTimer > 0 ||
+      (this.mode === 'highway' && !this.input.brake && this.transmissionMode === 'auto');
+
+    if (this.transmissionMode === 'manual' && this.manualGear === -1) {
+      // Reverse gear: responsive braking down to 0, then reverse up to 55 km/h
+      if (this.playerSpeedKmh > 2) {
+        this.playerSpeedKmh = Math.max(0, this.playerSpeedKmh - (260 + this.playerSpeedKmh * 0.35) * dt);
+        this.reverseSpeedKmh = 0;
+      } else if (this.input.throttle) {
+        this.reverseSpeedKmh = Math.min(55, this.reverseSpeedKmh + 62 * dt);
+      } else if (this.input.brake) {
+        this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 140 * dt);
+      } else {
+        this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 36 * dt);
+      }
+    } else {
+      this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 150 * dt);
+      if (this.transmissionMode === 'manual' && this.manualGear === 0) {
+        // Neutral: free coasting & engine revving
+        this.playerSpeedKmh -= (24 + this.playerSpeedKmh * 0.14) * dt;
+      } else if (this.input.brake && this.playerSpeedKmh > 4) {
+        // Strong, responsive carbon-ceramic hypercar braking to shed speed quickly before sharp turns
+        this.playerSpeedKmh = Math.max(0, this.playerSpeedKmh - (285 + this.playerSpeedKmh * 0.42) * dt);
+      } else if (this.playerNitroActive) {
+        const boostPull = Math.max(0, effectiveMaxSpeed - this.playerSpeedKmh) * 1.35;
+        if (this.playerSpeedKmh < effectiveMaxSpeed) {
+          this.playerSpeedKmh = Math.min(
+            effectiveMaxSpeed,
+            this.playerSpeedKmh + (175 * carSpec.acceleration * accelMult + boostPull) * dt
+          );
+        } else {
+          this.playerSpeedKmh -= (24 + (this.playerSpeedKmh - effectiveMaxSpeed) * 1.45) * dt;
+        }
+      } else if (wantsGas) {
+        if (this.playerSpeedKmh < effectiveMaxSpeed) {
+          const accelCurve = 1 - Math.pow(this.playerSpeedKmh / Math.max(effectiveMaxSpeed, 1), 1.45);
+          this.playerSpeedKmh = Math.min(
+            effectiveMaxSpeed,
+            this.playerSpeedKmh + Math.max(18, 125 * carSpec.acceleration * accelMult * accelCurve) * dt
+          );
+        } else {
+          // Smooth deceleration back down toward ~350 KM/H when Nitro ends (or above manual gear ceiling)
+          this.playerSpeedKmh -= (28 + (this.playerSpeedKmh - effectiveMaxSpeed) * 1.45) * dt;
+        }
+      } else {
+        // Natural engine braking & aerodynamic drag
+        this.playerSpeedKmh -= (24 + this.playerSpeedKmh * 0.16) * dt;
+      }
     }
 
     // Slight scrub off the racing line on curbs
     if (Math.abs(this.playerLateral) > halfW - 0.5) {
-      this.playerSpeedKmh *= Math.max(0.8, 1 - dt * 0.35);
+      this.playerSpeedKmh *= Math.max(0.86, 1 - dt * 0.24);
     }
 
-    this.playerSpeedKmh = THREE.MathUtils.clamp(this.playerSpeedKmh, 0, topSpeed);
+    this.playerSpeedKmh = THREE.MathUtils.clamp(this.playerSpeedKmh, 0, Math.min(550, topSpeed));
 
-    // Drift mechanics (brake + steering at high speed kicks out rear & charges nitro!)
-    const wantsDrift = this.input.brake && Math.abs(this.playerSteer) > 0.25 && this.playerSpeedKmh > 95;
+    // Track Career mission speed metrics
+    if (this.playerSpeedKmh > this.careerPeakSpeedKmh) {
+      this.careerPeakSpeedKmh = this.playerSpeedKmh;
+    }
+    if (this.playerSpeedKmh >= 350) {
+      this.careerHyperSpeedSec += dt;
+    }
+
+    // Drift mechanics (brake + steering kicks out rear lightly while preserving control)
+    const wantsDrift = this.input.brake && Math.abs(this.playerSteer) > 0.28 && this.playerSpeedKmh > 125;
     this.playerDrifting = wantsDrift;
-    const targetDrift = wantsDrift ? -this.playerSteer * 0.28 : 0;
-    this.playerDriftAngle = THREE.MathUtils.damp(this.playerDriftAngle, targetDrift, 7.5, dt);
+    const targetDrift = wantsDrift ? -this.playerSteer * 0.22 : 0;
+    this.playerDriftAngle = THREE.MathUtils.damp(this.playerDriftAngle, targetDrift, 9.5, dt);
     if (wantsDrift) {
-      this.playerNitro = Math.min(1, this.playerNitro + dt * 0.22);
       if (this.mode === 'highway') {
         this.score += dt * 110 * this.combo;
       }
     }
 
-    // Lateral velocity & track boundary guardrails
-    const speedFactor = THREE.MathUtils.clamp(this.playerSpeedKmh / 140, 0.2, 1.35);
-    const maxLatVel = (10.5 + (wantsDrift ? 3.5 : 0)) * carSpec.handling * handleMult;
+    // High-speed downforce grip & lateral traction (car hugs corners cleanly at 300–550 KM/H)
+    const aeroGrip = 1 + THREE.MathUtils.clamp((this.playerSpeedKmh - 180) / 280, 0, 1) * 0.42;
+    const speedFactor = THREE.MathUtils.clamp(this.playerSpeedKmh / 160, 0.28, 1.15);
+    const highSpeedStability = THREE.MathUtils.lerp(
+      1.0,
+      0.86,
+      THREE.MathUtils.clamp((this.playerSpeedKmh - 320) / 220, 0, 1)
+    );
+    const maxLatVel = (11.5 + (wantsDrift ? 2.8 : 0)) * carSpec.handling * handleMult * highSpeedStability;
     const desiredLatVel = this.playerSteer * maxLatVel * speedFactor;
-    this.playerLateralVel = THREE.MathUtils.damp(this.playerLateralVel, desiredLatVel, wantsDrift ? 5.2 : 8.5, dt);
+    const lateralDamp = (wantsDrift ? 6.5 : 11.2) * aeroGrip;
+    this.playerLateralVel = THREE.MathUtils.damp(this.playerLateralVel, desiredLatVel, lateralDamp, dt);
     this.playerLateral += this.playerLateralVel * dt;
 
     const wallLimit = halfW - 1.1;
     if (Math.abs(this.playerLateral) > wallLimit) {
       this.playerLateral = Math.sign(this.playerLateral) * wallLimit;
-      this.playerLateralVel *= -0.25;
-      this.playerSpeedKmh = Math.max(60, this.playerSpeedKmh * 0.94);
+      this.playerLateralVel *= -0.18;
+      this.playerSpeedKmh = Math.max(70, this.playerSpeedKmh * 0.92);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
       if (this.hitCooldown <= 0) {
-        this.audio.playImpact(false);
+        this.careerCollisions += 1;
+        this.audio.playImpact(false, THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0.25, 1));
         this.hitCooldown = 0.35;
       }
       // Metallic orange wall scrape sparks
@@ -1726,13 +1960,16 @@ export class ApexGameEngine {
       }
     }
 
-    // Advance along spline
-    const worldSpeed = this.playerSpeedKmh / 4.15;
+    // Advance along spline (scaled so 350–550 KM/H feels blistering yet controllable and Time Attacks are fair)
+    const netSpeedKmh = this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1 ? -this.reverseSpeedKmh : this.playerSpeedKmh;
+    const worldSpeed = netSpeedKmh / 6.1;
     const ds = worldSpeed * dt;
     this.playerPrevS = this.playerS;
-    this.playerS = (this.playerS + ds) % len;
-    this.totalProgress += ds;
-    this.distanceKm += (this.playerSpeedKmh / 3600) * dt;
+    this.playerS = ((this.playerS + ds) % len + len) % len;
+    if (ds > 0) {
+      this.totalProgress += ds;
+      this.distanceKm += (this.playerSpeedKmh / 3600) * dt;
+    }
 
     // Check boost pads
     for (const pad of this.track.boostPads) {
@@ -1741,7 +1978,8 @@ export class ApexGameEngine {
       if (sDist < pad.length * 0.55 && Math.abs(this.playerLateral - pad.lateral) < pad.width * 0.65) {
         if (this.boostPadTimer < 0.8) {
           this.boostPadTimer = 1.45;
-          this.playerNitro = Math.min(1, this.playerNitro + 0.28);
+          this.nitroFuel = Math.min(100, this.nitroFuel + 20);
+          this.playerNitro = this.nitroFuel / 100;
           this.audio.playBoostPad();
           this.triggerCallout('Boost!');
           if (this.mode === 'highway') this.score += 150 * this.combo;
@@ -1755,9 +1993,9 @@ export class ApexGameEngine {
         const lapMs = this.raceTimeMs - this.lapStartMs;
         this.lapStartMs = this.raceTimeMs;
         if (this.bestLapMs === null || lapMs < this.bestLapMs) this.bestLapMs = lapMs;
-        const targetLaps = this.getTrackSpec().laps;
+        const targetLaps = this.activeCareerLevel ? this.activeCareerLevel.laps : this.getTrackSpec().laps;
         if (this.lap >= targetLaps) {
-          this.finishRace();
+          this.finishRace(false);
           return;
         }
         this.lap++;
@@ -1767,6 +2005,17 @@ export class ApexGameEngine {
         this.lap++;
         this.triggerCallout('Checkpoint +22s');
         this.audio.playBoostPad();
+      }
+    }
+
+    // Career Time Attack countdown check
+    if (this.activeCareerLevel?.timeLimitSec && !this.careerTimedOut) {
+      const remaining = this.activeCareerLevel.timeLimitSec - this.raceTimeMs / 1000;
+      this.timeLeftSec = Math.max(0, remaining);
+      if (remaining <= 0) {
+        this.careerTimedOut = true;
+        this.finishRace(true);
+        return;
       }
     }
 
@@ -1796,22 +2045,22 @@ export class ApexGameEngine {
       this.playerNitroActive
     );
 
-    // Emit twin glowing blue/orange nitro jet particles behind exhaust pipes
+    // Emit small, subtle blue/white exhaust particles directly from the tailpipes (no yellow/orange boxes)
     if (this.playerNitroActive) {
-      for (const side of [-0.28, 0.28]) {
+      for (const side of [-0.26, 0.26]) {
         _tmpVecA
           .copy(playerWorldFrame.point)
           .addScaledVector(playerWorldFrame.right, this.playerLateral + side)
-          .addScaledVector(playerWorldFrame.tangent, -2.55);
-        _tmpVecA.y += 0.38;
-        _tmpVecB.set((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.9);
-        this.spawnParticle(_tmpVecA, _tmpVecB, 0.28, 0.16, Math.random() > 0.42 ? 'nitroBlue' : 'nitroOrange');
+          .addScaledVector(playerWorldFrame.tangent, -2.52);
+        _tmpVecA.y += 0.36;
+        _tmpVecB.set((Math.random() - 0.5) * 0.45, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.45);
+        this.spawnParticle(_tmpVecA, _tmpVecB, 0.22 + Math.random() * 0.12, 0.12, Math.random() > 0.45 ? 'nitroBlue' : 'nitroOrange');
       }
     }
 
     // Emit light grey tire smoke + dark asphalt skid marks during drifting, hard braking, or sharp high-speed turns
-    const sharpSteer = Math.abs(this.playerSteer) > 0.55 && this.playerSpeedKmh > 135;
-    const hardBrake = this.input.brake && this.playerSpeedKmh > 95;
+    const sharpSteer = Math.abs(this.playerSteer) > 0.65 && this.playerSpeedKmh > 210;
+    const hardBrake = this.input.brake && this.playerSpeedKmh > 125;
     const screechIntensity = this.playerDrifting
       ? 1.0
       : hardBrake
@@ -1848,24 +2097,28 @@ export class ApexGameEngine {
           r.targetLane = laneChoices[Math.floor(Math.random() * laneChoices.length)];
           r.lateral = r.targetLane;
         }
-        const rds = (r.speedKmh / 4.15) * dt;
+        const rds = (r.speedKmh / 6.1) * dt;
         r.s = (r.s + rds) % len;
         this.applyCarTransform(r.rig, r.s, r.lateral, 0, 0, 0, rds * 0.8, false);
       } else {
-        // Smart rubber-banded AI racers
+        // Smart rubber-banded AI racers scaled by active Career level difficulty
+        const lvl = this.activeCareerLevel;
         if (r.laneTimer <= 0) {
-          r.laneTimer = 1.8 + Math.random() * 2.6;
+          r.laneTimer = (lvl?.aiAggressive ? 1.15 : 1.8) + Math.random() * (lvl?.aiAggressive ? 1.5 : 2.6);
           r.targetLane = THREE.MathUtils.clamp((Math.random() - 0.5) * (halfW * 1.2), -halfW + 2.4, halfW - 2.4);
         }
         const gap = this.totalProgress - r.totalProgress;
-        const rubberBand = THREE.MathUtils.clamp(gap * 0.16, -24, 34);
-        const aiTargetKmh = THREE.MathUtils.clamp(288 * r.baseSkill + rubberBand, 225, 348);
+        const rubberBand = THREE.MathUtils.clamp(gap * 0.14, -24, 34);
+        const aiBase = lvl ? lvl.aiBaseSpeed : 305;
+        const aiMin = lvl ? lvl.aiMinSpeed : 235;
+        const aiMax = lvl ? lvl.aiMaxSpeed : 355;
+        const aiTargetKmh = THREE.MathUtils.clamp(aiBase * r.baseSkill + rubberBand, aiMin, aiMax);
         r.speedKmh = THREE.MathUtils.damp(r.speedKmh, aiTargetKmh, 1.8, dt);
-        const rds = (r.speedKmh / 4.15) * dt;
+        const rds = (r.speedKmh / 6.1) * dt;
         r.prevS = r.s;
         r.s = (r.s + rds) % len;
         r.totalProgress += rds;
-        r.lateralVel = THREE.MathUtils.damp(r.lateralVel, (r.targetLane - r.lateral) * 1.8, 3.5, dt);
+        r.lateralVel = THREE.MathUtils.damp(r.lateralVel, (r.targetLane - r.lateral) * (lvl?.aiAggressive ? 2.4 : 1.8), 3.8, dt);
         r.lateral += r.lateralVel * dt;
         this.applyCarTransform(
           r.rig,
@@ -1890,11 +2143,12 @@ export class ApexGameEngine {
         const pushDir = this.playerLateral >= r.lateral ? 1 : -1;
         this.playerLateral += pushDir * 0.85;
         this.playerLateralVel = pushDir * 5.2;
-        this.playerSpeedKmh = Math.max(65, this.playerSpeedKmh * (r.isTraffic ? 0.72 : 0.88));
+        this.playerSpeedKmh = Math.max(75, this.playerSpeedKmh * (r.isTraffic ? 0.72 : 0.88));
         this.shakeIntensity = 0.42;
         if (this.mode === 'highway') this.combo = 1;
         if (this.hitCooldown <= 0) {
-          this.audio.playImpact(true);
+          this.careerCollisions += 1;
+          this.audio.playImpact(true, THREE.MathUtils.clamp(this.playerSpeedKmh / 320, 0.35, 1));
           this.hitCooldown = 0.45;
         }
         // Brief orange metallic collision spark burst
@@ -1908,14 +2162,15 @@ export class ApexGameEngine {
         Math.abs(dsGap) < 6.2 &&
         latGap < 4.2 &&
         r.nearMissCooldown <= 0 &&
-        this.playerSpeedKmh > 125
+        this.playerSpeedKmh > 130
       ) {
         r.nearMissCooldown = 2.0;
         this.nearMisses++;
         this.combo = Math.min(8, this.combo + 1);
         this.comboTimer = 4.2;
         this.score += 50;
-        this.playerNitro = Math.min(1, this.playerNitro + 0.12);
+        this.nitroFuel = Math.min(100, this.nitroFuel + 12);
+        this.playerNitro = this.nitroFuel / 100;
         this.audio.playNearMiss();
         this.triggerCallout('+50 NEAR MISS');
       }
@@ -1948,7 +2203,8 @@ export class ApexGameEngine {
       } else if (p.kind === 'nitroBlue') {
         this.particleColor.setHex(0x38bdf8);
       } else if (p.kind === 'nitroOrange') {
-        this.particleColor.setHex(0xfb923c);
+        // Clean ice-white exhaust core particle (no yellow/orange box aura)
+        this.particleColor.setHex(0xe0f2fe);
       } else {
         this.particleColor.setHex(0xd4d4d8);
       }
@@ -1995,18 +2251,37 @@ export class ApexGameEngine {
     this.updateShadowTarget();
 
     // Update dynamic RPM / 6-speed gearbox / turbo / nitro / screech audio
+    // Anchor audio & manual gear thresholds evenly across 0–350 KM/H (Nitro cleanly revs 6th gear up to 550 KM/H)
     const gearbox = this.audio.updateEngine({
       active: true,
       speedKmh: this.playerSpeedKmh,
-      topSpeedKmh: topSpeed,
+      topSpeedKmh: normalTopSpeed,
       throttle: wantsGas,
       drifting: this.playerDrifting,
       nitroActive: this.playerNitroActive,
       lateralVel: this.playerLateralVel,
       screechIntensity,
     });
-    this.liveGear = gearbox.gear;
-    this.liveRpmRatio = gearbox.rpmRatio;
+    if (this.transmissionMode === 'manual') {
+      this.liveGear = this.manualGear;
+      if (this.manualGear === 0) {
+        const targetRpm = this.input.throttle ? 0.78 : 0.12;
+        this.liveRpmRatio = THREE.MathUtils.damp(this.liveRpmRatio, targetRpm, 9, dt);
+      } else if (this.manualGear === -1) {
+        const revRatio = THREE.MathUtils.clamp(this.reverseSpeedKmh / 55, 0.12, 0.92);
+        this.liveRpmRatio = THREE.MathUtils.damp(this.liveRpmRatio, revRatio, 10, dt);
+      } else {
+        const gearMins = [0, 0, 0.12, 0.28, 0.44, 0.6, 0.77];
+        const gearMaxs = [0, 0.17, 0.34, 0.5, 0.67, 0.84, 1.68];
+        const lo = gearMins[this.manualGear] * normalTopSpeed;
+        const hi = gearMaxs[this.manualGear] * normalTopSpeed;
+        const targetRpm = THREE.MathUtils.clamp((this.playerSpeedKmh - lo) / Math.max(hi - lo, 25), 0.12, 1.0);
+        this.liveRpmRatio = THREE.MathUtils.damp(this.liveRpmRatio, this.input.throttle ? Math.max(0.24, targetRpm) : targetRpm, 11, dt);
+      }
+    } else {
+      this.liveGear = this.playerSpeedKmh < 1 && !wantsGas ? 0 : gearbox.gear;
+      this.liveRpmRatio = gearbox.rpmRatio;
+    }
   }
 
   /**
@@ -2071,11 +2346,11 @@ export class ApexGameEngine {
 
     this.camera.lookAt(_camCurrentLook);
     // Subtle corner roll
-    this.camera.rotation.z += -this.playerSteer * (this.playerSpeedKmh / 350) * 0.038;
+    this.camera.rotation.z += -this.playerSteer * (this.playerSpeedKmh / 480) * 0.032;
 
-    // Dynamic speed FOV widening
+    // Dynamic speed FOV widening scaled to 0–350–550 KM/H
     const baseFov = this.cameraMode === 'hood' ? 68 : 60;
-    const speedRatio = THREE.MathUtils.clamp(this.playerSpeedKmh / 340, 0, 1.1);
+    const speedRatio = THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0, 1.35);
     const targetFov = dynamicFov ? baseFov + speedRatio * 14 + (this.playerNitroActive ? 7 : 0) : baseFov;
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5.5, dt);
     this.camera.updateProjectionMatrix();
@@ -2101,19 +2376,34 @@ export class ApexGameEngine {
     }
     minimapDots.push(dotAtS(this.playerS, true, '#ef4444'));
 
+    const standing = this.computeStanding();
+    const careerHud = this.activeCareerLevel
+      ? buildCareerHudState(this.activeCareerLevel, {
+          position: standing,
+          raceTimeMs: this.raceTimeMs,
+          nitroUses: this.careerNitroUses,
+          peakSpeedKmh: this.careerPeakSpeedKmh,
+          collisions: this.careerCollisions,
+          hyperSpeedSec: this.careerHyperSpeedSec,
+        })
+      : null;
+
     this.callbacks.onHudUpdate({
       phase: this.phase,
       mode: this.mode,
-      speedKmh: Math.round(this.playerSpeedKmh),
+      speedKmh: Math.round(this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1 ? this.reverseSpeedKmh : this.playerSpeedKmh),
       gear,
+      gearLabel: this.getGearLabel(gear),
+      transmissionMode: this.transmissionMode,
       rpmRatio,
-      nitro: this.playerNitro,
+      nitro: this.nitroFuel / 100,
+      nitroFuel: this.nitroFuel,
       nitroActive: this.playerNitroActive,
       drifting: this.playerDrifting,
-      position: this.computeStanding(),
+      position: standing,
       totalRacers: this.mode === 'circuit' ? this.rivals.length + 1 : 1,
       lap: this.lap,
-      totalLaps: this.getTrackSpec().laps,
+      totalLaps: this.activeCareerLevel ? this.activeCareerLevel.laps : this.getTrackSpec().laps,
       raceTimeMs: this.raceTimeMs,
       bestLapMs: this.bestLapMs,
       score: Math.round(this.score),
@@ -2130,6 +2420,12 @@ export class ApexGameEngine {
       muted: this.audio.isMuted(),
       volume: this.audio.getVolume(),
       finishSummary: this.finishSummary,
+      careerLevelId: this.activeCareerLevel?.id ?? null,
+      careerTitle: careerHud?.title ?? null,
+      careerGoalLabel: careerHud?.goalLabel ?? null,
+      careerGoalProgress: careerHud?.progress ?? null,
+      careerGoalStatus: careerHud?.status ?? 'active',
+      careerTimeLeftSec: careerHud?.timeLeftSec ?? null,
     });
   }
 

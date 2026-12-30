@@ -251,26 +251,26 @@ export function createEmptyCarRig(
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.72,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     const flameCoreMat = trackMat(
       new THREE.MeshBasicMaterial({
-        color: 0xfb923c,
+        color: 0xf8fafc,
         transparent: true,
-        opacity: 0.96,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    const flameGeo = trackGeo(new THREE.ConeGeometry(0.13, 1.28, 10));
+    const flameGeo = trackGeo(new THREE.ConeGeometry(0.095, 0.92, 10));
     flameGeo.rotateX(Math.PI / 2);
-    flameGeo.translate(0, 0, 0.64);
-    const coreGeo = trackGeo(new THREE.ConeGeometry(0.075, 0.78, 8));
+    flameGeo.translate(0, 0, 0.46);
+    const coreGeo = trackGeo(new THREE.ConeGeometry(0.048, 0.52, 8));
     coreGeo.rotateX(Math.PI / 2);
-    coreGeo.translate(0, 0, 0.39);
+    coreGeo.translate(0, 0, 0.26);
 
     for (const fx of [-0.26, 0.26]) {
       const flame = new THREE.Mesh(flameGeo, flameOuterMat);

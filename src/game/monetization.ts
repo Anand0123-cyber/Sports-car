@@ -15,6 +15,8 @@
  *  - window.Capacitor?.Plugins?.PlayBilling
  */
 
+import { showNormalAd, showRewardedAd as showAdMobRewarded } from '../utils/AdManager';
+
 export interface PurchaseResult {
   success: boolean;
   sku: string;
@@ -62,31 +64,17 @@ export function isNativeBillingOrAdShell(): boolean {
 async function nativeOrSimulatedRewardedAd(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
 
-  // 1. Direct Android WebView JavascriptInterface bridge
   if (typeof window.AndroidBridge?.showRewardedAd === 'function') {
     try {
       const result = await Promise.resolve(window.AndroidBridge.showRewardedAd());
       return Boolean(result);
     } catch (err) {
-      console.error('Native AndroidBridge.showRewardedAd failed:', err);
+      console.warn('Native AndroidBridge.showRewardedAd failed:', err);
       return false;
     }
   }
 
-  // 2. Capacitor AdMob plugin bridge
-  if (typeof window.Capacitor?.Plugins?.AdMob?.showRewardVideoAd === 'function') {
-    try {
-      await window.Capacitor.Plugins.AdMob.showRewardVideoAd();
-      return true;
-    } catch (err) {
-      console.error('Capacitor AdMob.showRewardVideoAd failed:', err);
-      return false;
-    }
-  }
-
-  // 3. Safe browser simulation fallback
-  await new Promise((resolve) => window.setTimeout(resolve, 420));
-  return true;
+  return showAdMobRewarded();
 }
 
 async function nativeOrSimulatedInterstitialAd(): Promise<boolean> {
@@ -97,23 +85,12 @@ async function nativeOrSimulatedInterstitialAd(): Promise<boolean> {
       const result = await Promise.resolve(window.AndroidBridge.showInterstitialAd());
       return Boolean(result);
     } catch (err) {
-      console.error('Native AndroidBridge.showInterstitialAd failed:', err);
+      console.warn('Native AndroidBridge.showInterstitialAd failed:', err);
       return false;
     }
   }
 
-  if (typeof window.Capacitor?.Plugins?.AdMob?.showInterstitial === 'function') {
-    try {
-      await window.Capacitor.Plugins.AdMob.showInterstitial();
-      return true;
-    } catch (err) {
-      console.error('Capacitor AdMob.showInterstitial failed:', err);
-      return false;
-    }
-  }
-
-  // Safe non-blocking browser simulation fallback
-  return true;
+  return showNormalAd();
 }
 
 async function nativeOrSimulatedPurchaseProduct(sku: string): Promise<PurchaseResult> {

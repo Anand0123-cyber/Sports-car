@@ -13,6 +13,7 @@ interface SettingsModalProps {
   onImportBuildingGlb: (file: File) => Promise<CustomBuildingPackInfo>;
   onResetBuildings: () => void;
   onToggleMute: () => void;
+  onChangeVolume: (volume: number) => void;
   onResetProgress: () => void;
   onClose: () => void;
 }
@@ -26,6 +27,7 @@ export function SettingsModal({
   onImportBuildingGlb,
   onResetBuildings,
   onToggleMute,
+  onChangeVolume,
   onResetProgress,
   onClose,
 }: SettingsModalProps) {
@@ -89,17 +91,35 @@ export function SettingsModal({
         </div>
 
         <div className="mt-4 space-y-3">
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-zinc-900 px-4 py-3 text-sm hover:bg-zinc-800 cursor-pointer"
-          >
-            <span className="font-medium">Sound effects & engine audio</span>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400">
-              {save.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              {save.muted ? 'Off' : 'On'}
-            </span>
-          </button>
+          <div className="rounded-xl border border-white/10 bg-zinc-900 px-4 py-3 space-y-2.5">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className="flex w-full items-center justify-between text-sm cursor-pointer"
+            >
+              <span className="font-medium">Sound effects &amp; engine audio</span>
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-400">
+                {save.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                {save.muted ? 'Off' : 'On'}
+              </span>
+            </button>
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-medium text-zinc-400 shrink-0">Volume</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={save.muted ? 0 : Math.round(save.volume * 100)}
+                onChange={(e) => onChangeVolume(Number(e.target.value) / 100)}
+                aria-label="Master volume"
+                className="h-1.5 flex-1 cursor-pointer accent-amber-400"
+              />
+              <span className="w-9 text-right text-xs font-semibold text-amber-300 tabular-nums">
+                {save.muted ? '0%' : `${Math.round(save.volume * 100)}%`}
+              </span>
+            </div>
+          </div>
 
           {/* Optional Runtime Custom Tree & Building .GLB Pack Importers */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
