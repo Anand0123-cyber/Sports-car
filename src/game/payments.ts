@@ -6,9 +6,8 @@ export const PAYMENT_DETAILS = {
   binanceId: '876453079',
   usdtTrc20: 'TEs79UzcqNMBY1pGyPYoxu2UysYbTjad7V',
   usdtBep20: '0x6ecb2d07aa2440d5786ad5aaff704990038f0c14',
-    screenshotWebhookUrl:
-    'https://script.google.com/macros/s/AKfycbwh9z2RrH8zAhxtfStmcLpJF6TISihyQ5QyCbvRsDaJAHy6wQLivtZ65oPPB4024ZxE/exec
-',
+  screenshotWebhookUrl:
+    'https://script.google.com/macros/s/AKfycbwh9z2RrH8zAhxtfStmcLpJF6TISihyQ5QyCbvRsDaJAHy6wQLivtZ65oPPB4024ZxE/exec',
 };
 
 export type PaymentMethod = 'UPI' | 'Crypto';
@@ -324,8 +323,3 @@ export function parseAndValidateUnlockCode(
     ok: true,
     code: normalized,
     rewardLabel: reward.label,
-ormalized,
-    rewardLabel: reward.label,
-    grants: reward.grants,
-  };
-}
