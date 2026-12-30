@@ -1,13 +1,14 @@
-name: Build Apex Run Android APK
+name: Build Sports-Car-Simulater APK
 
 on:
   push:
-    branches: ["main"]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -15,16 +16,18 @@ jobs:
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '20'
 
-      - name: Setup Java 17 (Temurin)
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: 17
+          distribution: 'temurin'
+          java-version: '21'
 
-      - name: Install dependencies
-        run: npm install --legacy-peer-deps
+      - name: Install dependencies & Capacitor
+        run: |
+          npm install --legacy-peer-deps
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-community/admob@6 --legacy-peer-deps
 
       - name: Build web app into dist/
         run: npm run build
@@ -32,69 +35,45 @@ jobs:
       - name: Initialize & sync Capacitor Android
         run: |
           if [ ! -f capacitor.config.json ] && [ ! -f capacitor.config.ts ]; then
-            npx @capacitor/cli@6 init "Apex Run" "com.apexrun.racing" --web-dir dist
+            npx cap init "Sports Car Simulater" "com.sportscarsimulater.game" --web-dir=dist
           fi
           if [ ! -d android ]; then
-            npm install --no-save @capacitor/android@6 --legacy-peer-deps
-            npx @capacitor/cli@6 add android
+            npx cap add android
           fi
-          npx @capacitor/cli@6 sync android
+          npx cap sync android
 
-      - name: Configure AdMob App ID & INTERNET permission in AndroidManifest.xml
+      - name: Set App Display Name & AdMob App ID
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
+          STRINGS="android/app/src/main/res/values/strings.xml"
+          if [ -f "$STRINGS" ]; then
+            sed -i 's|<string name="app_name">.*</string>|<string name="app_name">Sports Car Simulater</string>|' "$STRINGS"
+            sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">Sports Car Simulater</string>|' "$STRINGS"
+          fi
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "com.google.android.gms.ads.APPLICATION_ID" "$MANIFEST"; then
+            sed -i 's|</application>|    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-4065097952336609~2530977604"/>\n    </application>|' "$MANIFEST"
+          fi
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' "$MANIFEST"
+          fi
 
-          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
-          text = manifest_path.read_text(encoding="utf-8")
-
-          # Ensure INTERNET permission is present
-          internet_perm = '<uses-permission android:name="android.permission.INTERNET" />'
-          if "android.permission.INTERNET" not in text:
-              text = re.sub(
-                  r'(<manifest\b[^>]*>)',
-                  r'\1\n    ' + internet_perm,
-                  text,
-                  count=1,
-              )
-
-          # Ensure AdMob APPLICATION_ID meta-data is present inside <application>
-          admob_meta = (
-              '<meta-data\n'
-              '            android:name="com.google.android.gms.ads.APPLICATION_ID"\n'
-              '            android:value="ca-app-pub-4065097952336609~2530977604" />'
-          )
-          if "com.google.android.gms.ads.APPLICATION_ID" not in text:
-              text = re.sub(
-                  r'(</application>)',
-                  '        ' + admob_meta + '\n    \\1',
-                  text,
-                  count=1,
-              )
-
-          manifest_path.write_text(text, encoding="utf-8")
-          print("Updated AndroidManifest.xml successfully.")
-          PY
-
-      - name: Generate Android launcher icons from public/app-logo.png
+      - name: Apply App Logo Icon
         run: |
           if [ -f public/app-logo.png ]; then
-            python3 -m pip install --quiet pillow
-            python3 scripts/generate-android-icons.py
-          else
-            echo "public/app-logo.png not found, skipping icon generation."
+            mkdir -p assets
+            cp public/app-logo.png assets/icon.png
+            npx @capacitor/assets generate --android || true
           fi
 
-      - name: Build Debug APK
+      - name: Build & Rename APK
         run: |
-          if [ -z "${ANDROID_HOME:-}" ] && [ -n "${ANDROID_SDK_ROOT:-}" ]; then
-            export ANDROID_HOME="$ANDROID_SDK_ROOT"
-          fi
-          cd android && chmod +x gradlew && ./gradlew assembleDebug
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/Sports-Car-Simulater.apk
 
-      - name: Upload Apex-Run-APK artifact
+      - name: Upload Sports-Car-Simulater APK
         uses: actions/upload-artifact@v4
         with:
-          name: Apex-Run-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Sports-Car-Simulater
+          path: android/app/build/outputs/apk/debug/Sports-Car-Simulater.apk
