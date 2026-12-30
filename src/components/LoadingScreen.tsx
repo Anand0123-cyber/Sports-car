@@ -130,24 +130,20 @@ export function LoadingScreen({ ready, onComplete }: LoadingScreenProps) {
         <line x1="0" y1="99" x2="100" y2="61" stroke="rgba(245,158,11,0.55)" strokeWidth="0.65" />
       </svg>
 
-      {/* Bespoke Sports Car Rasing Simulator Wordmark Lockup */}
-      <div className="pointer-events-none absolute top-4 left-5 sm:top-5 sm:left-8 z-10 flex items-center gap-3">
-        <svg
-          width="32"
-          height="24"
-          viewBox="0 0 32 24"
-          fill="none"
-          aria-hidden="true"
-          className="shrink-0"
-        >
-          <path d="M2 20L12.5 4H19L8.5 20H2Z" fill="#ef4444" />
-          <path d="M13 20L23.5 4H30L19.5 20H13Z" fill="#f59e0b" />
-        </svg>
+      {/* Official Apex Run Logo Lockup */}
+      <div className="pointer-events-none absolute top-4 left-5 sm:top-5 sm:left-8 z-10 flex items-center gap-3.5">
+        <div className="rounded-2xl border border-red-500/75 bg-black/50 p-0.5 shadow-[0_0_22px_rgba(239,68,68,0.65)] shrink-0">
+          <img
+            src="/app-logo.png"
+            alt="Apex Run official logo"
+            className="h-12 w-12 sm:h-14 sm:w-14 rounded-[14px] object-cover"
+          />
+        </div>
         <div className="leading-none">
-          <div className="font-display italic text-lg sm:text-2xl font-bold tracking-wider text-white">
-            Sports Car Rasing Simulator
+          <div className="font-display italic text-lg sm:text-2xl font-bold tracking-wider text-white uppercase">
+            Apex Run
           </div>
-          <div className="mt-0.5 text-[11px] font-medium tracking-wide text-zinc-400">
+          <div className="mt-0.5 text-[11px] font-medium tracking-wide text-red-300/90">
             Supercar Racing
           </div>
         </div>

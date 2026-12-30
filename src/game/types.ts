@@ -476,6 +476,9 @@ export interface SaveData {
   selectedCareerLevel: number; // 1..unlockedCareerLevel
   completedCareerLevels: number[];
   championTrophy: boolean;
+  playerId: string; // e.g. APEX-8492
+  usedUnlockCodes: string[];
+  usedTxIds: string[];
 }
 
 export interface ControlInput {

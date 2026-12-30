@@ -132,9 +132,16 @@ export function HomeFrontPage({
                 <Settings className="h-4 w-4" />
               </button>
               <div className="h-5 w-px bg-white/15" />
-              <span className="font-display italic text-base sm:text-lg font-bold tracking-wider text-white pr-2 uppercase">
-                Apex Run
-              </span>
+              <div className="flex items-center gap-2.5 pr-1.5">
+                <img
+                  src="/app-logo.png"
+                  alt="Apex Run Logo"
+                  className="h-8 w-8 rounded-lg border border-red-500/75 object-cover shadow-[0_0_12px_rgba(239,68,68,0.6)] shrink-0"
+                />
+                <span className="font-display italic text-base sm:text-lg font-bold tracking-wider text-white uppercase">
+                  Apex Run
+                </span>
+              </div>
             </div>
 
             <button

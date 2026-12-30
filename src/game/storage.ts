@@ -13,7 +13,24 @@ import {
   TrackId,
 } from './types';
 
+import { generatePlayerId, isValidPlayerId } from './payments';
+
 const STORAGE_KEY = 'apex_run_save_v1';
+const USED_CODES_KEY = 'usedUnlockCodes';
+const USED_TX_IDS_KEY = 'usedTxIds';
+
+function readStandaloneStringArray(key: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 export const DEFAULT_SAVE: SaveData = {
   credits: 1200,
@@ -42,6 +59,9 @@ export const DEFAULT_SAVE: SaveData = {
   selectedCareerLevel: 1,
   completedCareerLevels: [],
   championTrophy: false,
+  playerId: 'APEX-8492',
+  usedUnlockCodes: [],
+  usedTxIds: [],
 };
 
 const safeInt = (val: unknown, fallback: number, min = 0): number =>
@@ -52,7 +72,18 @@ const clampStar = (val: unknown): number => Math.min(5, safeInt(val, 1, 1));
 export function loadSave(): SaveData {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SAVE, customization: { ...DEFAULT_CUSTOMIZATION }, upgrades: { ...DEFAULT_UPGRADES } };
+    if (!raw) {
+      const fresh: SaveData = {
+        ...DEFAULT_SAVE,
+        playerId: generatePlayerId(),
+        usedUnlockCodes: readStandaloneStringArray(USED_CODES_KEY).map((c) => c.trim().toUpperCase()),
+        usedTxIds: readStandaloneStringArray(USED_TX_IDS_KEY).map((c) => c.trim().toLowerCase()),
+        customization: { ...DEFAULT_CUSTOMIZATION },
+        upgrades: { ...DEFAULT_UPGRADES },
+      };
+      writeSave(fresh);
+      return fresh;
+    }
     const parsed = JSON.parse(raw) as Partial<SaveData>;
     const unlockedCars: CarId[] = Array.isArray(parsed.unlockedCars)
       ? Array.from(new Set<CarId>(['veloce', 'stratos', ...parsed.unlockedCars]))
@@ -92,7 +123,8 @@ export function loadSave(): SaveData {
       nitro: clampStar(uRaw.nitro),
     };
 
-    return {
+    const hadValidPlayerId = isValidPlayerId(parsed.playerId);
+    const loaded: SaveData = {
       credits: safeInt(parsed.credits, 1200),
       wrenches: safeInt(parsed.wrenches, 0),
       diamonds: safeInt(parsed.diamonds, 0),
@@ -141,15 +173,47 @@ export function loadSave(): SaveData {
           ).sort((a, b) => a - b)
         : [],
       championTrophy: Boolean(parsed.championTrophy),
+      playerId: hadValidPlayerId ? parsed.playerId!.trim() : generatePlayerId(),
+      usedUnlockCodes: Array.from(
+        new Set([
+          ...(Array.isArray(parsed.usedUnlockCodes)
+            ? parsed.usedUnlockCodes
+                .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+                .map((c) => c.trim().toUpperCase())
+            : []),
+          ...readStandaloneStringArray(USED_CODES_KEY).map((c) => c.trim().toUpperCase()),
+        ])
+      ),
+      usedTxIds: Array.from(
+        new Set([
+          ...(Array.isArray(parsed.usedTxIds)
+            ? parsed.usedTxIds
+                .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+                .map((c) => c.trim().toLowerCase())
+            : []),
+          ...readStandaloneStringArray(USED_TX_IDS_KEY).map((c) => c.trim().toLowerCase()),
+        ])
+      ),
     };
+    if (!hadValidPlayerId) {
+      writeSave(loaded);
+    }
+    return loaded;
   } catch {
-    return { ...DEFAULT_SAVE, customization: { ...DEFAULT_CUSTOMIZATION }, upgrades: { ...DEFAULT_UPGRADES } };
+    return {
+      ...DEFAULT_SAVE,
+      playerId: generatePlayerId(),
+      customization: { ...DEFAULT_CUSTOMIZATION },
+      upgrades: { ...DEFAULT_UPGRADES },
+    };
   }
 }
 
 export function writeSave(save: SaveData): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(save));
+    window.localStorage.setItem(USED_CODES_KEY, JSON.stringify(save.usedUnlockCodes));
+    window.localStorage.setItem(USED_TX_IDS_KEY, JSON.stringify(save.usedTxIds));
   } catch {
     // Ignore storage quota or sandbox restrictions
   }

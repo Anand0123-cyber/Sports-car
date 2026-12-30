@@ -34,6 +34,7 @@ import { initAds, AD_CONFIG } from './utils/AdManager';
 import { audioManager } from './utils/AudioManager.js';
 import { CustomTreePackInfo } from './game/foliage';
 import { CustomBuildingPackInfo } from './game/buildings';
+import { UnlockCodeResult, parseAndValidateUnlockCode } from './game/payments';
 
 initMonetizationBridge();
 
@@ -401,8 +402,70 @@ export default function App() {
     [persistSave]
   );
 
+  const handleRedeemCode = useCallback(
+    (rawCode: string): UnlockCodeResult => {
+      const current = saveRef.current;
+      const result = parseAndValidateUnlockCode(
+        rawCode,
+        current.playerId,
+        current.usedUnlockCodes
+      );
+      if (!result.ok || !result.code || !result.grants) {
+        return result;
+      }
+
+      const grants = result.grants;
+      const code = result.code;
+      audioManager.unlock();
+      audioManager.playCoin();
+      persistSave((s) => {
+        if (s.usedUnlockCodes.includes(code)) return s;
+        return {
+          ...s,
+          credits: s.credits + (grants.credits ?? 0),
+          diamonds: s.diamonds + (grants.diamonds ?? 0),
+          vipPass: s.vipPass || Boolean(grants.vipPass),
+          adFree: s.adFree || Boolean(grants.adFree),
+          usedUnlockCodes: [...s.usedUnlockCodes, code],
+        };
+      });
+      return result;
+    },
+    [persistSave]
+  );
+
+  const handleTrc20Verified = useCallback(
+    (offer: StoreOffer, txId: string) => {
+      const normalizedTx = txId.trim().toLowerCase();
+      audioManager.unlock();
+      audioManager.playCoin();
+      persistSave((s) => {
+        if (s.usedTxIds.includes(normalizedTx)) return s;
+        const nextUnlocked = offer.grants.unlockAllCars
+          ? Array.from(new Set<CarId>(CAR_SPECS.map((c) => c.id)))
+          : s.unlockedCars;
+        return {
+          ...s,
+          diamonds: s.diamonds + (offer.grants.diamonds ?? 0),
+          credits: s.credits + (offer.grants.credits ?? 0),
+          wrenches: s.wrenches + (offer.grants.wrenches ?? 0),
+          adFree: s.adFree || Boolean(offer.grants.adFree),
+          vipPass: s.vipPass || Boolean(offer.grants.vipPass),
+          unlockedCars: nextUnlocked,
+          usedTxIds: [...s.usedTxIds, normalizedTx],
+        };
+      });
+    },
+    [persistSave]
+  );
+
   const handleResetProgress = useCallback(() => {
-    persistSave(() => ({ ...DEFAULT_SAVE }));
+    persistSave((s) => ({
+      ...DEFAULT_SAVE,
+      playerId: s.playerId,
+      usedUnlockCodes: s.usedUnlockCodes,
+      usedTxIds: s.usedTxIds,
+    }));
     engineRef.current?.setNitroLevel(DEFAULT_SAVE.nitroLevel);
     engineRef.current?.setDriver(DEFAULT_SAVE.selectedDriver);
     engineRef.current?.setCustomization(DEFAULT_SAVE.customization);
@@ -728,6 +791,8 @@ export default function App() {
           onPurchase={handlePurchase}
           onUpgradeNitro={handleUpgradeNitro}
           onWatchAd={handleWatchAd}
+          onRedeemCode={handleRedeemCode}
+          onTrc20Verified={handleTrc20Verified}
         />
       )}
 

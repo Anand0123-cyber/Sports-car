@@ -1,0 +1,30 @@
+{
+  "name": "Apex Run — 3D Supercar Racing",
+  "short_name": "Apex Run",
+  "description": "Race sculpted 3D supercars across coastal dusk, alpine dawn, and city night circuits with dynamic drifting, nitro boosts, and rival AI.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#090d12",
+  "theme_color": "#090d12",
+  "icons": [
+    {
+      "src": "/app-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/app-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/app-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
