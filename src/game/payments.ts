@@ -6,8 +6,8 @@ export const PAYMENT_DETAILS = {
   binanceId: '876453079',
   usdtTrc20: 'TEs79UzcqNMBY1pGyPYoxu2UysYbTjad7V',
   usdtBep20: '0x6ecb2d07aa2440d5786ad5aaff704990038f0c14',
-  screenshotWebhookUrl:
-    'https://google.com',
+    screenshotWebhookUrl:
+    'https://script.google.com/macros/s/AKfycbxFwfflbQtW3tflG02RZWpgdK2Iyfn3uUez01bfewz-ZASLpxJ0Y67HkKC0UjcdeNoH/exec',
 };
 
 export type PaymentMethod = 'UPI' | 'Crypto';
