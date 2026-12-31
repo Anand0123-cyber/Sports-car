@@ -38,7 +38,9 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build web app
-        run: npm run build
+        run: |
+          npm run build
+          rm -rf dist/assets/aistudio
 
       - name: Generate & sync Capacitor Android
         run: |
@@ -79,16 +81,26 @@ jobs:
           if manifest_path.exists():
               m_text = manifest_path.read_text(encoding="utf-8")
 
-              # Force sensorLandscape on MainActivity
+              # Force sensorLandscape & android:exported="true" on MainActivity (handles self-closing tags safely)
               def patch_activity(match):
                   tag = match.group(0)
                   if "android:screenOrientation" in tag:
-                      return re.sub(
+                      tag = re.sub(
                           r'android:screenOrientation="[^"]*"',
                           'android:screenOrientation="sensorLandscape"',
                           tag,
                       )
-                  return tag[:-1] + ' android:screenOrientation="sensorLandscape">'
+                  else:
+                      if tag.endswith("/>"):
+                          tag = tag[:-2] + ' android:screenOrientation="sensorLandscape" />'
+                      else:
+                          tag = tag[:-1] + ' android:screenOrientation="sensorLandscape">'
+                  if "android:exported" not in tag:
+                      if tag.endswith("/>"):
+                          tag = tag[:-2] + ' android:exported="true" />'
+                      else:
+                          tag = tag[:-1] + ' android:exported="true">'
+                  return tag
 
               m_text = re.sub(
                   r'<activity\b[^>]*MainActivity[^>]*>',
@@ -97,6 +109,9 @@ jobs:
                   count=1,
                   flags=re.DOTALL,
               )
+
+              # Ensure testOnly is never enabled
+              m_text = re.sub(r'\s*android:testOnly="true"', "", m_text)
 
               # Remove any leftover AdMob APPLICATION_ID meta-data
               m_text = re.sub(
@@ -199,15 +214,72 @@ jobs:
                   main_java.write_text(j_text, encoding="utf-8")
           PY
 
-      - name: Copy app logo to Android launcher icons
+      - name: Resize app logo to standard Android launcher icon densities
         run: |
           if [ -f public/app-logo.png ]; then
-            for f in android/app/src/main/res/mipmap-*/ic_launcher*.png; do
-              if [ -f "$f" ]; then
-                cp public/app-logo.png "$f"
-              fi
-            done
+            python3 -m pip install --quiet pillow
+            python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+
+          src = Image.open("public/app-logo.png").convert("RGBA")
+          # Center-crop to square
+          w, h = src.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = (h - side) // 2
+          square = src.crop((left, top, left + side, top + side))
+
+          icon_sizes = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          res_root = Path("android/app/src/main/res")
+          for folder, (legacy_px, fg_px) in icon_sizes.items():
+              d = res_root / folder
+              if not d.exists():
+                  continue
+              legacy_img = square.resize((legacy_px, legacy_px), Image.Resampling.LANCZOS)
+              for name in ("ic_launcher.png", "ic_launcher_round.png"):
+                  target = d / name
+                  if target.exists():
+                      legacy_img.save(target, format="PNG", optimize=True)
+
+              fg_target = d / "ic_launcher_foreground.png"
+              if fg_target.exists():
+                  # Keep safe inner margin (68%) inside adaptive icon canvas
+                  inner = int(round(fg_px * 0.68))
+                  fg_canvas = Image.new("RGBA", (fg_px, fg_px), (10, 15, 24, 255))
+                  scaled = square.resize((inner, inner), Image.Resampling.LANCZOS)
+                  offset = (fg_px - inner) // 2
+                  fg_canvas.paste(scaled, (offset, offset), scaled)
+                  fg_canvas.save(fg_target, format="PNG", optimize=True)
+
+          print("Android launcher icons resized cleanly.")
+          PY
           fi
+
+      - name: Update Android versionCode & versionName
+        env:
+          BUILD_NUM: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          build_num = int(os.environ.get("BUILD_NUM", "1"))
+          gradle_path = Path("android/app/build.gradle")
+          if gradle_path.exists():
+              g_text = gradle_path.read_text(encoding="utf-8")
+              g_text = re.sub(r'versionCode\s+\d+', f'versionCode {build_num}', g_text, count=1)
+              g_text = re.sub(r'versionName\s+"[^"]*"', f'versionName "1.0.{build_num}"', g_text, count=1)
+              gradle_path.write_text(g_text, encoding="utf-8")
+              print(f"Updated versionCode={build_num}, versionName=1.0.{build_num}")
+          PY
 
       - name: Prepare release signing keystore
         env:
@@ -248,11 +320,11 @@ jobs:
             echo "KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Build and sign release APK
+      - name: Build, sign (v1/v2/v3), and verify release APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew clean assembleRelease
 
           RELEASE_DIR="app/build/outputs/apk/release"
           if [ -f "$RELEASE_DIR/app-release-unsigned.apk" ]; then
@@ -269,17 +341,28 @@ jobs:
           ALIGNED_APK="$RELEASE_DIR/app-release-aligned.apk"
           OUTPUT_APK="$RELEASE_DIR/${OUTPUT_APK_NAME}"
 
+          rm -f "$ALIGNED_APK" "$OUTPUT_APK" "$OUTPUT_APK.idsig"
           "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$INPUT_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$ALIGNED_APK"
+
           "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks "$KEYSTORE_PATH" \
             --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD \
             --key-pass env:KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
             --out "$OUTPUT_APK" \
             "$ALIGNED_APK"
-          "$BUILD_TOOLS_DIR/apksigner" verify --print-certs "$OUTPUT_APK"
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$OUTPUT_APK"
+          if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            "$BUILD_TOOLS_DIR/aapt2" dump badging "$OUTPUT_APK" | head -n 20
+          fi
           rm -f "$ALIGNED_APK"
-          echo "Signed APK created at android/$OUTPUT_APK"
+          ls -lh "$OUTPUT_APK"
+          echo "Verified signed APK created at android/$OUTPUT_APK"
 
       - name: Cleanup old releases and workflow artifacts
         env:
@@ -315,7 +398,7 @@ jobs:
             "android/app/build/outputs/apk/release/${OUTPUT_APK_NAME}" \
             --repo "$REPO" \
             --title "Apex Run Latest Release APK" \
-            --notes "Automated signed Android release APK for Apex Run built from commit ${SHORT_SHA}. Previous releases and artifacts were automatically cleaned up." \
+            --notes "Automated signed Android release APK (v1/v2/v3 verified) for Apex Run built from commit ${SHORT_SHA}. If an older Apex Run APK is installed and signed with a different key, uninstall the previous version first before installing." \
             --latest
 
       - name: Upload ApexRun-release.apk artifact
