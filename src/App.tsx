@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApexGameEngine } from './game/engine';
-import { DEFAULT_SAVE, loadSave, writeSave } from './game/storage';
+import { createFreshGuestSave, DEFAULT_SAVE, loadSave, writeSave } from './game/storage';
 import {
   CAR_SPECS,
   CarCustomization,
@@ -27,18 +27,7 @@ import { Hud } from './components/Hud';
 import { FinishModal } from './components/FinishModal';
 import { LoadingScreen } from './components/LoadingScreen';
 import { CareerLevelsModal } from './components/CareerLevelsModal';
-import {
-  initMonetizationBridge,
-  showInterstitialAd,
-} from './game/monetization';
-import {
-  initAds,
-  AD_CONFIG,
-  isNativeAdMobAvailable,
-  showRewardedAdDetailed,
-} from './utils/AdManager';
-import { AdSlot } from './components/AdSlot';
-import { RewardedAdPreviewModal } from './components/RewardedAdPreviewModal';
+import { initMonetizationBridge } from './game/monetization';
 import { audioManager } from './utils/AudioManager.js';
 import { CustomTreePackInfo } from './game/foliage';
 import { CustomBuildingPackInfo } from './game/buildings';
@@ -49,7 +38,6 @@ import {
   buildMultiplayerLeaderboard,
   generateRoomCode,
   getMultiplayerRewardCoins,
-  loadSavedPlayerName,
   MultiplayerConnectionStatus,
   MultiplayerPlayerPresence,
   MultiplayerRole,
@@ -58,6 +46,7 @@ import {
   RaceStartPayload,
   savePlayerName,
 } from './game/multiplayer';
+import { INITIAL_VOICE_STATE, VoiceChatManager, VoiceStateSnapshot } from './game/voiceChat';
 
 initMonetizationBridge();
 
@@ -90,8 +79,6 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [customTreePack, setCustomTreePack] = useState<CustomTreePackInfo | null>(null);
   const [customBuildingPack, setCustomBuildingPack] = useState<CustomBuildingPackInfo | null>(null);
-  const [adBusy, setAdBusy] = useState(false);
-  const [showAdPreviewModal, setShowAdPreviewModal] = useState(false);
   const [rewardToast, setRewardToast] = useState<{ text: string; tone: 'reward' | 'error' } | null>(null);
   const rewardToastTimerRef = useRef<number | null>(null);
 
@@ -101,11 +88,7 @@ export default function App() {
     `${saveRef.current.playerId}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
   );
   const mpPlayersRef = useRef<MultiplayerPlayerPresence[]>([]);
-  const mpNameRef = useRef<string>(
-    loadSavedPlayerName(
-      DRIVER_SPECS.find((d) => d.id === saveRef.current.selectedDriver)?.name.split(' ')[0] ?? 'Racer'
-    )
-  );
+  const mpNameRef = useRef<string>(saveRef.current.playerName);
   const [mpLobbyOpen, setMpLobbyOpen] = useState(false);
   const [mpResultsOpen, setMpResultsOpen] = useState(false);
   const [mpActive, setMpActive] = useState(false);
@@ -120,13 +103,37 @@ export default function App() {
   const [mpFinishRecords, setMpFinishRecords] = useState<Record<string, PlayerFinishPayload>>({});
   const mpFinishRecordsRef = useRef<Record<string, PlayerFinishPayload>>({});
   const [mpLocalRewardCoins, setMpLocalRewardCoins] = useState(0);
+  const voiceManagerRef = useRef<VoiceChatManager | null>(null);
+  const [voiceState, setVoiceState] = useState<VoiceStateSnapshot>(INITIAL_VOICE_STATE);
   mpPlayersRef.current = mpPlayers;
   mpNameRef.current = mpPlayerName;
   mpFinishRecordsRef.current = mpFinishRecords;
 
-  // Preload Google AdMob normal & rewarded ads on launch (safe no-op in browsers)
+  const stopVoiceChat = useCallback(() => {
+    const vm = voiceManagerRef.current;
+    voiceManagerRef.current = null;
+    if (vm) {
+      vm.destroy();
+    }
+    setVoiceState(INITIAL_VOICE_STATE);
+  }, []);
+
+  const attachVoiceChatToSession = useCallback(
+    (session: MultiplayerSession) => {
+      stopVoiceChat();
+      const vm = new VoiceChatManager(mpSessionIdRef.current, session, (nextState) => {
+        setVoiceState(nextState);
+      });
+      voiceManagerRef.current = vm;
+      if (mpPlayersRef.current.length > 0) {
+        vm.syncPeers(mpPlayersRef.current.map((p) => p.playerId));
+      }
+      return vm;
+    },
+    [stopVoiceChat]
+  );
+
   useEffect(() => {
-    void initAds();
     return () => {
       if (rewardToastTimerRef.current !== null) {
         window.clearTimeout(rewardToastTimerRef.current);
@@ -247,9 +254,6 @@ export default function App() {
               championTrophy: nextChampionTrophy,
             }));
             setFinishSummary(finalSummary);
-            if (!prev.adFree) {
-              void showInterstitialAd();
-            }
           },
           onContextLost: () => setContextLost(true),
           onContextRestored: () => setContextLost(false),
@@ -279,6 +283,7 @@ export default function App() {
               PAINT_SWATCHES.find((p) => p.id === current.selectedPaint) ?? PAINT_SWATCHES[0];
             const finishPayload: PlayerFinishPayload = {
               playerId: mpSessionIdRef.current,
+              userId: current.playerId,
               name: mpNameRef.current || 'Racer',
               carId: current.selectedCar,
               carName: carSpec.name,
@@ -288,6 +293,8 @@ export default function App() {
               finishedAt: Date.now(),
             };
             mpSessionRef.current?.broadcastPlayerFinish(finishPayload);
+            // Automatically close all mic tracks and peer connections when finishing a race
+            stopVoiceChat();
             const nextRecords = {
               ...mpFinishRecordsRef.current,
               [finishPayload.playerId]: finishPayload,
@@ -311,9 +318,6 @@ export default function App() {
               wins: localEntry?.rank === 1 ? s.wins + 1 : s.wins,
             }));
             setMpResultsOpen(true);
-            if (!current.adFree) {
-              void showInterstitialAd();
-            }
           },
         },
         {
@@ -338,12 +342,13 @@ export default function App() {
     }
 
     return () => {
+      stopVoiceChat();
       void mpSessionRef.current?.leave();
       mpSessionRef.current = null;
       engineRef.current?.dispose();
       engineRef.current = null;
     };
-  }, [persistSave]);
+  }, [persistSave, stopVoiceChat]);
   const handleSelectMode = useCallback(
     (mode: GameMode) => {
       persistSave((s) => ({ ...s, selectedMode: mode }));
@@ -456,58 +461,6 @@ export default function App() {
     }, durationMs);
   }, []);
 
-  const showRewardConfirmation = useCallback((amount: number) => {
-    showToast(`+${amount} Coins!`, 'reward', 3000);
-  }, [showToast]);
-
-  const grantAdRewardCoins = useCallback(() => {
-    audioManager.unlock();
-    audioManager.playCoin();
-    persistSave((s) => ({
-      ...s,
-      credits: s.credits + AD_CONFIG.rewardCoins,
-      lastRewardAt: Date.now(),
-    }));
-    showRewardConfirmation(AD_CONFIG.rewardCoins);
-  }, [persistSave, showRewardConfirmation]);
-
-  const handleClaimFreeReward = useCallback(() => {
-    if (adBusy || showAdPreviewModal) return;
-    audioManager.unlock();
-
-    // Browser preview fallback: simulate a 3-second rewarded ad modal
-    if (!isNativeAdMobAvailable()) {
-      setShowAdPreviewModal(true);
-      return;
-    }
-
-    setAdBusy(true);
-    void showRewardedAdDetailed()
-      .then((outcome) => {
-        if (!outcome.rewarded) {
-          showToast(
-            outcome.error || 'Ad unavailable right now. Please try again shortly.',
-            'error',
-            4200
-          );
-          return;
-        }
-        grantAdRewardCoins();
-      })
-      .finally(() => {
-        setAdBusy(false);
-      });
-  }, [adBusy, grantAdRewardCoins, showAdPreviewModal, showToast]);
-
-  const handlePreviewAdComplete = useCallback(() => {
-    setShowAdPreviewModal(false);
-    grantAdRewardCoins();
-  }, [grantAdRewardCoins]);
-
-  const handlePreviewAdCancel = useCallback(() => {
-    setShowAdPreviewModal(false);
-  }, []);
-
   const handleUpgradeNitro = useCallback(() => {
     persistSave((s) => {
       if (s.nitroLevel >= 3) return s;
@@ -520,10 +473,6 @@ export default function App() {
       return { ...s, credits: s.credits - cost, nitroLevel: nextLevel };
     });
   }, [persistSave]);
-
-  const handleWatchAd = useCallback(() => {
-    handleClaimFreeReward();
-  }, [handleClaimFreeReward]);
 
   const handlePurchase = useCallback(
     (offer: StoreOffer) => {
@@ -608,12 +557,11 @@ export default function App() {
   );
 
   const handleResetProgress = useCallback(() => {
-    persistSave((s) => ({
-      ...DEFAULT_SAVE,
-      playerId: s.playerId,
-      usedUnlockCodes: s.usedUnlockCodes,
-      usedTxIds: s.usedTxIds,
-    }));
+    const fresh = createFreshGuestSave();
+    setSave(fresh);
+    setMpPlayerName(fresh.playerName);
+    mpNameRef.current = fresh.playerName;
+    mpSessionIdRef.current = `${fresh.playerId}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
     engineRef.current?.setNitroLevel(DEFAULT_SAVE.nitroLevel);
     engineRef.current?.setDriver(DEFAULT_SAVE.selectedDriver);
     engineRef.current?.setCustomization(DEFAULT_SAVE.customization);
@@ -624,7 +572,8 @@ export default function App() {
       paintId: DEFAULT_SAVE.selectedPaint,
       mode: DEFAULT_SAVE.selectedMode,
     });
-  }, [persistSave]);
+    showToast(`New Guest Account: ${fresh.playerId}`, 'reward', 3000);
+  }, [showToast]);
 
   const handleSelectDriver = useCallback(
     (driverId: DriverId) => {
@@ -734,6 +683,7 @@ export default function App() {
     const cleanedName = (mpNameRef.current || driverSpec.name.split(' ')[0]).trim().slice(0, 16) || 'Racer';
     return {
       playerId: mpSessionIdRef.current,
+      userId: current.playerId,
       name: cleanedName,
       carId: current.selectedCar,
       carName: carSpec.name,
@@ -747,6 +697,7 @@ export default function App() {
   }, []);
 
   const handleLeaveMultiplayerRoom = useCallback(async () => {
+    stopVoiceChat();
     const prev = mpSessionRef.current;
     mpSessionRef.current = null;
     if (prev) {
@@ -762,7 +713,7 @@ export default function App() {
     setMpFinishRecords({});
     setMpLocalRewardCoins(0);
     engineRef.current?.exitMultiplayerMode();
-  }, []);
+  }, [stopVoiceChat]);
 
   const startSynchronizedRace = useCallback((payload: RaceStartPayload) => {
     setMpTrackId(payload.trackId);
@@ -789,6 +740,7 @@ export default function App() {
 
   const connectMultiplayerSession = useCallback(
     (code: string, role: MultiplayerRole) => {
+      stopVoiceChat();
       const prev = mpSessionRef.current;
       if (prev) {
         void prev.leave();
@@ -811,9 +763,11 @@ export default function App() {
         onPlayersChange: (players) => {
           setMpPlayers(players);
           engineRef.current?.syncMultiplayerLobbyPlayers(players);
+          voiceManagerRef.current?.syncPeers(players.map((p) => p.playerId));
         },
         onPlayerLeave: (playerId) => {
           engineRef.current?.removeRemotePlayer(playerId);
+          voiceManagerRef.current?.removePeer(playerId);
         },
         onRaceStart: (payload) => {
           startSynchronizedRace(payload);
@@ -828,13 +782,29 @@ export default function App() {
           setMpResultsOpen(false);
           setMpActive(false);
           engineRef.current?.exitMultiplayerMode();
+          if (mpSessionRef.current && !voiceManagerRef.current) {
+            attachVoiceChatToSession(mpSessionRef.current);
+          }
           setMpLobbyOpen(true);
+        },
+        onWebRtcOffer: (payload) => {
+          void voiceManagerRef.current?.handleOffer(payload);
+        },
+        onWebRtcAnswer: (payload) => {
+          void voiceManagerRef.current?.handleAnswer(payload);
+        },
+        onWebRtcIce: (payload) => {
+          void voiceManagerRef.current?.handleIce(payload);
+        },
+        onVoiceStatus: (payload) => {
+          voiceManagerRef.current?.handleRemoteVoiceStatus(payload);
         },
       });
       mpSessionRef.current = session;
+      attachVoiceChatToSession(session);
       void session.connect();
     },
-    [buildLocalPresence, startSynchronizedRace]
+    [attachVoiceChatToSession, buildLocalPresence, startSynchronizedRace, stopVoiceChat]
   );
 
   const handleOpenMultiplayer = useCallback(() => {
@@ -850,12 +820,16 @@ export default function App() {
     setMpLobbyOpen(true);
   }, []);
 
-  const handleChangeMpPlayerName = useCallback((name: string) => {
-    const clipped = name.slice(0, 16);
-    setMpPlayerName(clipped);
-    mpNameRef.current = clipped;
-    savePlayerName(clipped);
-  }, []);
+  const handleChangeMpPlayerName = useCallback(
+    (name: string) => {
+      const clipped = name.slice(0, 16);
+      setMpPlayerName(clipped);
+      mpNameRef.current = clipped;
+      savePlayerName(clipped);
+      persistSave((s) => ({ ...s, playerName: clipped }));
+    },
+    [persistSave]
+  );
 
   const handleCreateMultiplayerRoom = useCallback(() => {
     const code = generateRoomCode();
@@ -896,14 +870,29 @@ export default function App() {
     if (mpRole === 'host') {
       mpSessionRef.current?.broadcastReturnToLobby();
     }
+    if (mpSessionRef.current && !voiceManagerRef.current) {
+      attachVoiceChatToSession(mpSessionRef.current);
+    }
     setMpLobbyOpen(true);
-  }, [mpRole]);
+  }, [attachVoiceChatToSession, mpRole]);
+
+  const handleToggleMic = useCallback(() => {
+    void voiceManagerRef.current?.toggleMic();
+  }, []);
+
+  const handleTogglePeerMute = useCallback((peerId: string) => {
+    voiceManagerRef.current?.togglePeerMute(peerId);
+  }, []);
+
+  const handleClearVoiceError = useCallback(() => {
+    voiceManagerRef.current?.clearError();
+  }, []);
 
   const handleMultiplayerHome = useCallback(() => {
     void handleLeaveMultiplayerRoom();
   }, [handleLeaveMultiplayerRoom]);
 
-  // Keep room presence updated if the player changes car/driver/paint while in the lobby
+  // Keep room presence updated if the player changes car/driver/paint/name while in the lobby
   useEffect(() => {
     const session = mpSessionRef.current;
     if (!session || mpActive || mpRole === null) return;
@@ -911,6 +900,8 @@ export default function App() {
     const driverSpec = DRIVER_SPECS.find((d) => d.id === save.selectedDriver) ?? DRIVER_SPECS[0];
     const paint = PAINT_SWATCHES.find((p) => p.id === save.selectedPaint) ?? PAINT_SWATCHES[0];
     void session.updatePresence({
+      userId: save.playerId,
+      name: (mpPlayerName || save.playerName).trim().slice(0, 16) || 'Racer',
       carId: save.selectedCar,
       carName: carSpec.name,
       driverId: save.selectedDriver,
@@ -918,7 +909,7 @@ export default function App() {
       paintId: save.selectedPaint,
       paintHex: paint.hex,
     });
-  }, [mpActive, mpRole, save.selectedCar, save.selectedDriver, save.selectedPaint]);
+  }, [mpActive, mpPlayerName, mpRole, save.playerId, save.playerName, save.selectedCar, save.selectedDriver, save.selectedPaint]);
 
   const handleSelectCareerLevel = useCallback(
     (levelId: number) => {
@@ -984,9 +975,6 @@ export default function App() {
       return;
     }
     engineRef.current?.returnToMenu();
-    if (!saveRef.current.adFree) {
-      void showInterstitialAd();
-    }
   }, [handleLeaveMultiplayerRoom, mpActive]);
 
   const handlePauseToggle = useCallback(() => {
@@ -1068,7 +1056,6 @@ export default function App() {
       {phase === 'menu' && !garageOpen && !driversOpen && !careerOpen && !mpLobbyOpen && (
         <HomeFrontPage
           save={save}
-          adBusy={adBusy}
           onOpenSettings={handleOpenSettings}
           onOpenStore={handleOpenStore}
           onOpenGarage={handleOpenGarage}
@@ -1076,7 +1063,8 @@ export default function App() {
           onOpenCareer={handleOpenCareer}
           onOpenMultiplayer={handleOpenMultiplayer}
           onSelectDriver={handleSelectDriver}
-          onClaimFreeReward={handleClaimFreeReward}
+          onSelectTrack={handleSelectTrack}
+          onUpdatePlayerName={handleChangeMpPlayerName}
           onDriveNow={handlePlay}
           onOrbitShowroom={handleOrbitShowroom}
           onShowroomDragState={handleShowroomDragState}
@@ -1086,6 +1074,7 @@ export default function App() {
       {phase === 'menu' && mpLobbyOpen && (
         <MultiplayerLobbyModal
           localPlayerId={mpSessionIdRef.current}
+          localUserId={save.playerId}
           playerName={mpPlayerName}
           onChangePlayerName={handleChangeMpPlayerName}
           roomCode={mpRoomCode}
@@ -1097,6 +1086,10 @@ export default function App() {
           onSelectTrack={setMpTrackId}
           selectedLaps={mpLaps}
           onSelectLaps={setMpLaps}
+          voiceState={voiceState}
+          onToggleMic={handleToggleMic}
+          onTogglePeerMute={handleTogglePeerMute}
+          onClearVoiceError={handleClearVoiceError}
           onCreateRoom={handleCreateMultiplayerRoom}
           onJoinRoom={handleJoinMultiplayerRoom}
           onLeaveRoom={() => void handleLeaveMultiplayerRoom()}
@@ -1149,7 +1142,6 @@ export default function App() {
           onCameraPreset={handleGarageCameraPreset}
           onToggleMute={handleToggleMute}
           onOpenSettings={handleOpenSettings}
-          onWatchAdCoins={handleClaimFreeReward}
           onDriveNow={handlePlay}
         />
       )}
@@ -1161,7 +1153,6 @@ export default function App() {
           onClose={() => setStoreOpen(false)}
           onPurchase={handlePurchase}
           onUpgradeNitro={handleUpgradeNitro}
-          onWatchAd={handleWatchAd}
           onRedeemCode={handleRedeemCode}
           onTrc20Verified={handleTrc20Verified}
         />
@@ -1178,6 +1169,7 @@ export default function App() {
           onResetBuildings={handleResetBuildings}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
+          onUpdatePlayerName={handleChangeMpPlayerName}
           onResetProgress={handleResetProgress}
           onClose={() => setSettingsOpen(false)}
         />
@@ -1187,16 +1179,23 @@ export default function App() {
         <Hud
           hud={hud}
           coins={save.credits}
-          adFree={save.adFree}
-          adBusy={adBusy}
           isTouch={isTouch}
+          isMultiplayer={mpActive}
+          voiceState={voiceState}
+          activeSpeakers={mpPlayers
+            .filter((p) =>
+              p.playerId === mpSessionIdRef.current
+                ? false
+                : !voiceState.mutedPeers[p.playerId] && Boolean(voiceState.remoteSpeaking[p.playerId])
+            )
+            .map((p) => p.name)}
+          onToggleMic={handleToggleMic}
           onPauseToggle={handlePauseToggle}
           onCycleCamera={handleCycleCamera}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
           onRestart={handleRestartRace}
           onMenu={handleReturnToMenu}
-          onWatchAdCoins={handleClaimFreeReward}
           onTouchInput={handleTouchInput}
           onShiftUp={handleShiftUp}
           onShiftDown={handleShiftDown}
@@ -1207,9 +1206,6 @@ export default function App() {
       {phase === 'finished' && !mpActive && finishSummary && (
         <FinishModal
           summary={finishSummary}
-          adFree={save.adFree}
-          adBusy={adBusy}
-          onWatchAdCoins={handleClaimFreeReward}
           onNextLevel={handleStartCareerLevel}
           onRaceAgain={handleRestartRace}
           onReturnToGarage={handleReturnToMenu}
@@ -1225,30 +1221,9 @@ export default function App() {
             mpSessionIdRef.current
           )}
           localRewardCoins={mpLocalRewardCoins}
-          adFree={save.adFree}
-          adBusy={adBusy}
           canReturnToLobby={Boolean(mpSessionRef.current && mpStatus === 'connected')}
-          onWatchAdCoins={handleClaimFreeReward}
           onBackToLobby={handleBackToMultiplayerLobby}
           onHome={handleMultiplayerHome}
-        />
-      )}
-
-      {/* Persistent Google AdMob bottom banner across Main Menu, Gameplay, and Results */}
-      {!showLoading && !save.adFree && !garageOpen && !driversOpen && !careerOpen && !storeOpen && !settingsOpen && !mpLobbyOpen && (
-        <AdSlot
-          adFree={save.adFree}
-          placement={
-            phase === 'finished' ? 'results' : phase === 'menu' ? 'menu' : 'gameplay'
-          }
-        />
-      )}
-
-      {/* Browser preview 3-second simulated Rewarded Ad modal */}
-      {showAdPreviewModal && (
-        <RewardedAdPreviewModal
-          onComplete={handlePreviewAdComplete}
-          onCancel={handlePreviewAdCancel}
         />
       )}
 

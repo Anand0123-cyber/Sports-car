@@ -30,6 +30,7 @@ export type MultiplayerConnectionStatus = 'idle' | 'connecting' | 'connected' | 
 
 export interface MultiplayerPlayerPresence {
   playerId: string;
+  userId?: string;
   name: string;
   carId: CarId;
   carName: string;
@@ -74,6 +75,7 @@ export interface PlayerTelemetryPayload {
 
 export interface PlayerFinishPayload {
   playerId: string;
+  userId?: string;
   name: string;
   carId: CarId;
   carName: string;
@@ -86,6 +88,7 @@ export interface PlayerFinishPayload {
 export interface MultiplayerStanding {
   rank: number;
   playerId: string;
+  userId?: string;
   name: string;
   carName: string;
   driverName: string;
@@ -94,6 +97,30 @@ export interface MultiplayerStanding {
   rewardCoins: number;
   isLocal: boolean;
   finished: boolean;
+}
+
+export interface WebRtcOfferPayload {
+  from: string;
+  to: string;
+  sdp: RTCSessionDescriptionInit;
+}
+
+export interface WebRtcAnswerPayload {
+  from: string;
+  to: string;
+  sdp: RTCSessionDescriptionInit;
+}
+
+export interface WebRtcIcePayload {
+  from: string;
+  to: string;
+  candidate: RTCIceCandidateInit;
+}
+
+export interface VoiceStatusPayload {
+  playerId: string;
+  micOn: boolean;
+  speaking: boolean;
 }
 
 export const MP_NAME_STORAGE_KEY = 'apex_mp_player_name';
@@ -162,6 +189,7 @@ export function buildMultiplayerLeaderboard(
     if (!merged.has(rec.playerId)) {
       merged.set(rec.playerId, {
         playerId: rec.playerId,
+        userId: rec.userId,
         name: rec.name,
         carId: rec.carId,
         carName: rec.carName,
@@ -195,6 +223,7 @@ export function buildMultiplayerLeaderboard(
     return {
       rank,
       playerId: p.playerId,
+      userId: rec?.userId ?? p.userId,
       name: p.name,
       carName: rec?.carName ?? p.carName,
       driverName: rec?.driverName ?? p.driverName,
@@ -215,6 +244,10 @@ export interface MultiplayerSessionCallbacks {
   onTelemetry: (payload: PlayerTelemetryPayload) => void;
   onPlayerFinish: (payload: PlayerFinishPayload) => void;
   onReturnToLobby?: () => void;
+  onWebRtcOffer?: (payload: WebRtcOfferPayload) => void;
+  onWebRtcAnswer?: (payload: WebRtcAnswerPayload) => void;
+  onWebRtcIce?: (payload: WebRtcIcePayload) => void;
+  onVoiceStatus?: (payload: VoiceStatusPayload) => void;
 }
 
 export class MultiplayerSession {
@@ -316,6 +349,30 @@ export class MultiplayerSession {
       .on('broadcast', { event: 'return_lobby' }, () => {
         if (this.closed) return;
         this.callbacks.onReturnToLobby?.();
+      })
+      .on('broadcast', { event: 'webrtc_offer' }, ({ payload }) => {
+        if (this.closed || !payload) return;
+        const msg = payload as WebRtcOfferPayload;
+        if (msg.to !== this.localPresence.playerId || msg.from === this.localPresence.playerId) return;
+        this.callbacks.onWebRtcOffer?.(msg);
+      })
+      .on('broadcast', { event: 'webrtc_answer' }, ({ payload }) => {
+        if (this.closed || !payload) return;
+        const msg = payload as WebRtcAnswerPayload;
+        if (msg.to !== this.localPresence.playerId || msg.from === this.localPresence.playerId) return;
+        this.callbacks.onWebRtcAnswer?.(msg);
+      })
+      .on('broadcast', { event: 'webrtc_ice' }, ({ payload }) => {
+        if (this.closed || !payload) return;
+        const msg = payload as WebRtcIcePayload;
+        if (msg.to !== this.localPresence.playerId || msg.from === this.localPresence.playerId) return;
+        this.callbacks.onWebRtcIce?.(msg);
+      })
+      .on('broadcast', { event: 'voice_status' }, ({ payload }) => {
+        if (this.closed || !payload) return;
+        const msg = payload as VoiceStatusPayload;
+        if (!msg.playerId || msg.playerId === this.localPresence.playerId) return;
+        this.callbacks.onVoiceStatus?.(msg);
       });
 
     channel.subscribe(async (status, err) => {
@@ -396,6 +453,42 @@ export class MultiplayerSession {
       type: 'broadcast',
       event: 'return_lobby',
       payload: { by: this.localPresence.playerId, ts: Date.now() },
+    });
+  }
+
+  public broadcastWebRtcOffer(payload: WebRtcOfferPayload): void {
+    if (this.closed || !this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'webrtc_offer',
+      payload,
+    });
+  }
+
+  public broadcastWebRtcAnswer(payload: WebRtcAnswerPayload): void {
+    if (this.closed || !this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'webrtc_answer',
+      payload,
+    });
+  }
+
+  public broadcastWebRtcIce(payload: WebRtcIcePayload): void {
+    if (this.closed || !this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'webrtc_ice',
+      payload,
+    });
+  }
+
+  public broadcastVoiceStatus(payload: VoiceStatusPayload): void {
+    if (this.closed || !this.channel) return;
+    void this.channel.send({
+      type: 'broadcast',
+      event: 'voice_status',
+      payload,
     });
   }
 

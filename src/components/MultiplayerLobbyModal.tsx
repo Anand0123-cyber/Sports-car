@@ -5,10 +5,14 @@ import {
   Crown,
   Loader2,
   LogOut,
+  Mic,
+  MicOff,
   Play,
   RefreshCw,
   UserRound,
   Users,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
   X,
@@ -20,9 +24,11 @@ import {
   sanitizeRoomCode,
 } from '../game/multiplayer';
 import { TRACK_SPECS, TrackId } from '../game/types';
+import { VoiceStateSnapshot } from '../game/voiceChat';
 
 interface MultiplayerLobbyModalProps {
   localPlayerId: string;
+  localUserId: string;
   playerName: string;
   onChangePlayerName: (name: string) => void;
   roomCode: string;
@@ -34,6 +40,10 @@ interface MultiplayerLobbyModalProps {
   onSelectTrack: (trackId: TrackId) => void;
   selectedLaps: number;
   onSelectLaps: (laps: number) => void;
+  voiceState: VoiceStateSnapshot;
+  onToggleMic: () => void;
+  onTogglePeerMute: (peerId: string) => void;
+  onClearVoiceError: () => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
@@ -43,8 +53,31 @@ interface MultiplayerLobbyModalProps {
 
 const LAP_OPTIONS = [1, 2, 3, 5];
 
+function SpeakingBars({ active }: { active: boolean }) {
+  return (
+    <span className="inline-flex h-3 items-end gap-[2px]" aria-hidden="true">
+      <span
+        className={`w-[2.5px] rounded-full transition-all duration-150 ${
+          active ? 'h-3 bg-emerald-300' : 'h-1 bg-current opacity-50'
+        }`}
+      />
+      <span
+        className={`w-[2.5px] rounded-full transition-all duration-100 ${
+          active ? 'h-2 bg-emerald-200' : 'h-1.5 bg-current opacity-50'
+        }`}
+      />
+      <span
+        className={`w-[2.5px] rounded-full transition-all duration-150 ${
+          active ? 'h-2.5 bg-emerald-300' : 'h-1 bg-current opacity-50'
+        }`}
+      />
+    </span>
+  );
+}
+
 export function MultiplayerLobbyModal({
   localPlayerId,
+  localUserId,
   playerName,
   onChangePlayerName,
   roomCode,
@@ -56,6 +89,10 @@ export function MultiplayerLobbyModal({
   onSelectTrack,
   selectedLaps,
   onSelectLaps,
+  voiceState,
+  onToggleMic,
+  onTogglePeerMute,
+  onClearVoiceError,
   onCreateRoom,
   onJoinRoom,
   onLeaveRoom,
@@ -161,13 +198,18 @@ export function MultiplayerLobbyModal({
           <div className="flex flex-col gap-3.5">
             {/* Player Name */}
             <div className="rounded-xl border border-white/12 bg-white/[0.03] px-3.5 py-2.5">
-              <label
-                htmlFor="mp-player-name"
-                className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400"
-              >
-                <UserRound className="h-3.5 w-3.5 text-cyan-300" />
-                Your Racer Name
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="mp-player-name"
+                  className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400"
+                >
+                  <UserRound className="h-3.5 w-3.5 text-cyan-300" />
+                  Your Racer Name
+                </label>
+                <span className="rounded border border-cyan-400/35 bg-cyan-500/12 px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider text-cyan-200">
+                  {localUserId}
+                </span>
+              </div>
               <input
                 id="mp-player-name"
                 type="text"
@@ -256,23 +298,46 @@ export function MultiplayerLobbyModal({
                   <div className="grid grid-cols-1 gap-2.5 pt-1">
                     <div>
                       <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                        Track
+                        Track &amp; Difficulty
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {TRACK_SPECS.map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => onSelectTrack(t.id)}
-                            className={`rounded-lg border px-2 py-2 text-[11px] font-bold leading-tight transition-colors cursor-pointer ${
-                              selectedTrackId === t.id
-                                ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                                : 'border-white/12 bg-zinc-950/70 text-zinc-300 hover:border-white/25'
-                            }`}
-                          >
-                            {t.name.split(' ')[0]}
-                          </button>
-                        ))}
+                      <div className="flex flex-col gap-1.5">
+                        {TRACK_SPECS.map((t) => {
+                          const diffTone =
+                            t.difficulty === 'easy'
+                              ? 'text-emerald-300 border-emerald-400/50 bg-emerald-500/15'
+                              : t.difficulty === 'medium'
+                                ? 'text-amber-300 border-amber-400/50 bg-amber-500/15'
+                                : 'text-rose-300 border-rose-400/50 bg-rose-500/15';
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => onSelectTrack(t.id)}
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                                selectedTrackId === t.id
+                                  ? 'border-amber-400 bg-amber-400/18 text-white'
+                                  : 'border-white/12 bg-zinc-950/70 text-zinc-300 hover:border-white/25'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`rounded border px-1.5 py-px text-[9px] font-extrabold uppercase tracking-wider ${diffTone}`}
+                                  >
+                                    {t.difficultyLabel}
+                                  </span>
+                                  <span className="truncate text-[11px] font-bold">{t.name}</span>
+                                </div>
+                                <div className="mt-0.5 truncate text-[10px] text-zinc-400">
+                                  {t.summary}
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-bold text-zinc-300 tabular-nums shrink-0">
+                                {t.lengthLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -376,17 +441,58 @@ export function MultiplayerLobbyModal({
             )}
           </div>
 
-          {/* RIGHT COLUMN: Connected Players + START RACE */}
+          {/* RIGHT COLUMN: Voice Chat + Connected Players + START RACE */}
           <div className="flex flex-col justify-between gap-3 rounded-xl border border-white/12 bg-white/[0.03] p-3.5">
             <div>
-              <div className="mb-2.5 flex items-center justify-between">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-300">
                   Connected Players
                 </span>
-                <span className="rounded-md border border-white/15 bg-zinc-950 px-2 py-0.5 font-display text-[11px] font-bold text-cyan-300 tabular-nums">
-                  {players.length} Online
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {inRoom && (
+                    <button
+                      type="button"
+                      onClick={onToggleMic}
+                      disabled={voiceState.micBusy}
+                      aria-label={voiceState.micOn ? 'Mute microphone' : 'Unmute microphone'}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer disabled:opacity-60 ${
+                        voiceState.micOn
+                          ? voiceState.localSpeaking
+                            ? 'border-emerald-300 bg-emerald-500/25 text-emerald-100 shadow-[0_0_16px_rgba(52,211,153,0.45)]'
+                            : 'border-emerald-400/60 bg-emerald-500/18 text-emerald-200 hover:bg-emerald-500/28'
+                          : 'border-white/18 bg-zinc-900/90 text-zinc-300 hover:border-cyan-400/50 hover:text-white'
+                      }`}
+                    >
+                      {voiceState.micBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : voiceState.micOn ? (
+                        <Mic className="h-3.5 w-3.5" />
+                      ) : (
+                        <MicOff className="h-3.5 w-3.5 text-rose-300" />
+                      )}
+                      <span>{voiceState.micOn ? 'Mic On' : 'Mic Off'}</span>
+                      {voiceState.micOn && <SpeakingBars active={voiceState.localSpeaking} />}
+                    </button>
+                  )}
+                  <span className="rounded-md border border-white/15 bg-zinc-950 px-2 py-0.5 font-display text-[11px] font-bold text-cyan-300 tabular-nums">
+                    {players.length} Online
+                  </span>
+                </div>
               </div>
+
+              {voiceState.micError && (
+                <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-rose-400/45 bg-rose-950/70 px-3 py-2 text-[11px] font-medium text-rose-200">
+                  <span>{voiceState.micError}</span>
+                  <button
+                    type="button"
+                    onClick={onClearVoiceError}
+                    aria-label="Dismiss microphone error"
+                    className="rounded p-0.5 text-rose-300 hover:bg-rose-500/20 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
 
               {players.length === 0 ? (
                 <div className="flex h-40 flex-col items-center justify-center rounded-xl border border-dashed border-white/15 bg-zinc-950/50 p-4 text-center">
@@ -402,28 +508,51 @@ export function MultiplayerLobbyModal({
                 <div className="flex max-h-56 flex-col gap-2 overflow-y-auto pr-0.5">
                   {players.map((p) => {
                     const isSelf = p.playerId === localPlayerId;
+                    const peerMuted = !isSelf && Boolean(voiceState.mutedPeers[p.playerId]);
+                    const isSpeaking = isSelf
+                      ? voiceState.micOn && voiceState.localSpeaking
+                      : !peerMuted && Boolean(voiceState.remoteSpeaking[p.playerId]);
+                    const micActive = isSelf
+                      ? voiceState.micOn
+                      : Boolean(voiceState.remoteMicOn[p.playerId]);
+                    const displayUserId = p.userId || (isSelf ? localUserId : p.playerId.split('-').slice(0, 2).join('-'));
+
                     return (
                       <div
                         key={p.playerId}
-                        className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 ${
-                          isSelf
-                            ? 'border-cyan-400/50 bg-cyan-500/12'
-                            : 'border-white/12 bg-zinc-950/75'
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-all ${
+                          isSpeaking
+                            ? 'border-emerald-400/80 bg-emerald-500/14 shadow-[0_0_18px_rgba(52,211,153,0.28)]'
+                            : isSelf
+                              ? 'border-cyan-400/50 bg-cyan-500/12'
+                              : 'border-white/12 bg-zinc-950/75'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span
-                            className="h-4 w-4 rounded-full border border-white/75 shrink-0"
+                            className={`h-4 w-4 rounded-full border shrink-0 transition-shadow ${
+                              isSpeaking
+                                ? 'border-emerald-200 shadow-[0_0_10px_rgba(52,211,153,0.9)]'
+                                : 'border-white/75'
+                            }`}
                             style={{ backgroundColor: p.paintHex || '#38bdf8' }}
                           />
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-sm font-bold text-white">
                                 {p.name}
+                              </span>
+                              <span className="rounded border border-white/12 bg-zinc-900/90 px-1.5 py-[1px] font-mono text-[9px] font-semibold tracking-wider text-zinc-300 shrink-0">
+                                {displayUserId}
                               </span>
                               {isSelf && (
                                 <span className="text-[10px] font-bold uppercase text-cyan-300">
                                   (You)
+                                </span>
+                              )}
+                              {isSpeaking && (
+                                <span className="inline-flex items-center gap-1 rounded bg-emerald-500/20 px-1.5 py-[1px] text-[9px] font-extrabold uppercase tracking-wider text-emerald-200">
+                                  <SpeakingBars active />
                                 </span>
                               )}
                             </div>
@@ -433,16 +562,42 @@ export function MultiplayerLobbyModal({
                           </div>
                         </div>
 
-                        {p.isHost ? (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/45 bg-amber-500/18 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-200 shrink-0">
-                            <Crown className="h-3 w-3" />
-                            Host
-                          </span>
-                        ) : (
-                          <span className="rounded-md border border-white/12 bg-white/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-300 shrink-0">
-                            Ready
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => onTogglePeerMute(p.playerId)}
+                              title={peerMuted ? `Unmute ${p.name}` : `Mute ${p.name}`}
+                              aria-label={peerMuted ? `Unmute ${p.name}` : `Mute ${p.name}`}
+                              className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                                peerMuted
+                                  ? 'border-rose-400/50 bg-rose-500/18 text-rose-200 hover:bg-rose-500/28'
+                                  : isSpeaking
+                                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                                    : micActive
+                                      ? 'border-cyan-400/40 bg-cyan-500/12 text-cyan-200 hover:bg-cyan-500/22'
+                                      : 'border-white/12 bg-white/5 text-zinc-400 hover:bg-white/12 hover:text-white'
+                              }`}
+                            >
+                              {peerMuted ? (
+                                <VolumeX className="h-3.5 w-3.5" />
+                              ) : (
+                                <Volume2 className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
+
+                          {p.isHost ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/45 bg-amber-500/18 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-amber-200 shrink-0">
+                              <Crown className="h-3 w-3" />
+                              Host
+                            </span>
+                          ) : (
+                            <span className="rounded-md border border-white/12 bg-white/5 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-300 shrink-0">
+                              Ready
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

@@ -1,14 +1,11 @@
-import { Coins, Medal, RotateCcw, Trophy, Users, Video } from 'lucide-react';
+import { Coins, Medal, RotateCcw, Trophy, Users } from 'lucide-react';
 import { MultiplayerStanding } from '../game/multiplayer';
 
 interface MultiplayerResultsModalProps {
   roomCode: string;
   standings: MultiplayerStanding[];
   localRewardCoins: number;
-  adFree: boolean;
-  adBusy?: boolean;
   canReturnToLobby: boolean;
-  onWatchAdCoins: () => void;
   onBackToLobby: () => void;
   onHome: () => void;
 }
@@ -32,10 +29,7 @@ export function MultiplayerResultsModal({
   roomCode,
   standings,
   localRewardCoins,
-  adFree,
-  adBusy = false,
   canReturnToLobby,
-  onWatchAdCoins,
   onBackToLobby,
   onHome,
 }: MultiplayerResultsModalProps) {
@@ -50,11 +44,7 @@ export function MultiplayerResultsModal({
   };
 
   return (
-    <div
-      className={`fixed inset-0 z-30 flex items-center justify-center bg-zinc-950/78 p-4 ${
-        !adFree ? 'pb-[68px]' : ''
-      }`}
-    >
+    <div className="fixed inset-0 z-30 flex items-center justify-center bg-zinc-950/78 p-4">
       <div className="w-full max-w-lg max-h-full overflow-y-auto rounded-2xl border border-cyan-400/35 bg-[#0a0f18]/98 p-5 sm:p-6 text-white shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -115,8 +105,13 @@ export function MultiplayerResultsModal({
                 />
 
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="truncate text-sm font-bold text-white">{row.name}</span>
+                    {row.userId && (
+                      <span className="rounded border border-white/12 bg-zinc-900/90 px-1.5 py-[1px] font-mono text-[9px] font-semibold tracking-wider text-zinc-300 shrink-0">
+                        {row.userId}
+                      </span>
+                    )}
                     {row.isLocal && (
                       <span className="text-[10px] font-bold uppercase text-cyan-300">You</span>
                     )}
@@ -145,18 +140,7 @@ export function MultiplayerResultsModal({
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={onWatchAdCoins}
-          disabled={adBusy}
-          className="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/60 bg-gradient-to-r from-amber-500/25 via-amber-400/20 to-orange-500/25 px-4 py-2.5 text-sm font-bold text-amber-200 transition-colors hover:from-amber-500/35 hover:to-orange-500/35 disabled:opacity-60 cursor-pointer"
-        >
-          <Video className="h-4 w-4 text-amber-300" />
-          <Coins className="h-4 w-4 text-amber-300" />
-          {adBusy ? 'Loading Ad...' : 'Watch Ad & Earn 500 Coins'}
-        </button>
-
-        <div className="mt-3 flex items-center gap-2.5">
+        <div className="mt-5 flex items-center gap-2.5">
           {canReturnToLobby && (
             <button
               type="button"

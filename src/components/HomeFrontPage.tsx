@@ -1,29 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Ban,
   CarFront,
+  Check,
   ChevronsRight,
   Coins,
   Crown,
   Flag,
   Gem,
-  Loader2,
+  MapPin,
   Maximize2,
   Minimize2,
+  Pencil,
   Plus,
   Settings,
+  ShoppingBag,
   Trophy,
   UserRound,
   Users,
-  Video,
   Wrench,
 } from 'lucide-react';
 import { CAREER_LEVELS, getCareerLevel } from '../game/career';
-import { CAR_SPECS, DRIVER_SPECS, DriverId, SaveData } from '../game/types';
+import { CAR_SPECS, DRIVER_SPECS, DriverId, SaveData, TRACK_SPECS, TrackId } from '../game/types';
 
 interface HomeFrontPageProps {
   save: SaveData;
-  adBusy?: boolean;
   onOpenSettings: () => void;
   onOpenStore: (tab: 'featured' | 'diamonds' | 'credits') => void;
   onOpenGarage: () => void;
@@ -31,7 +31,8 @@ interface HomeFrontPageProps {
   onOpenCareer: () => void;
   onOpenMultiplayer: () => void;
   onSelectDriver: (driverId: DriverId) => void;
-  onClaimFreeReward: () => void;
+  onSelectTrack: (trackId: TrackId) => void;
+  onUpdatePlayerName: (name: string) => void;
   onDriveNow: () => void;
   onOrbitShowroom?: (deltaRadians: number) => void;
   onShowroomDragState?: (dragging: boolean) => void;
@@ -40,11 +41,8 @@ interface HomeFrontPageProps {
 const GARAGE_ART = '/src/assets/images/home_card_garage_1798437191150.jpg';
 const DRIVE_ART = '/src/assets/images/home_card_drive_1798437194339.jpg';
 
-const REWARD_COOLDOWN_MS = 0;
-
 export function HomeFrontPage({
   save,
-  adBusy = false,
   onOpenSettings,
   onOpenStore,
   onOpenGarage,
@@ -52,19 +50,40 @@ export function HomeFrontPage({
   onOpenCareer,
   onOpenMultiplayer,
   onSelectDriver,
-  onClaimFreeReward,
+  onSelectTrack,
+  onUpdatePlayerName,
   onDriveNow,
   onOrbitShowroom,
   onShowroomDragState,
 }: HomeFrontPageProps) {
-  const [now, setNow] = useState(() => Date.now());
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(save.playerName);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const lastDragXRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, []);
+    if (!editingName) setDraftName(save.playerName);
+  }, [editingName, save.playerName]);
+
+  useEffect(() => {
+    if (editingName) {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }
+  }, [editingName]);
+
+  const commitName = useCallback(() => {
+    const cleaned = draftName.trim().slice(0, 16);
+    if (cleaned) {
+      onUpdatePlayerName(cleaned);
+    } else {
+      setDraftName(save.playerName);
+    }
+    setEditingName(false);
+  }, [draftName, onUpdatePlayerName, save.playerName]);
+
+
 
   useEffect(() => {
     const syncFullscreen = () => {
@@ -121,12 +140,7 @@ export function HomeFrontPage({
     }
   }, []);
 
-  const remainingMs = Math.max(0, save.lastRewardAt + REWARD_COOLDOWN_MS - now);
-  const rewardReady = remainingMs <= 0 && !adBusy;
-  const remainingSec = Math.ceil(remainingMs / 1000);
-  const cooldownLabel = `${Math.floor(remainingSec / 60)}:${(remainingSec % 60)
-    .toString()
-    .padStart(2, '0')}`;
+
 
   const ownedCount = save.unlockedCars.length;
   const totalCars = CAR_SPECS.length;
@@ -163,10 +177,8 @@ export function HomeFrontPage({
     <div
       className="pointer-events-none fixed inset-0 z-10 flex h-dvh w-screen flex-col justify-between overflow-hidden"
       style={{
-        paddingTop: 'max(20px, env(safe-area-inset-top))',
-        paddingBottom: !save.adFree
-          ? 'calc(52px + max(12px, env(safe-area-inset-bottom)))'
-          : 'max(16px, env(safe-area-inset-bottom))',
+        paddingTop: 'max(16px, env(safe-area-inset-top))',
+        paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
         paddingLeft: 'max(20px, env(safe-area-inset-left))',
         paddingRight: 'max(20px, env(safe-area-inset-right))',
       }}
@@ -222,11 +234,62 @@ export function HomeFrontPage({
             </span>
           </button>
 
-          <div className="hidden lg:flex items-center gap-2.5 rounded-xl border border-white/12 bg-[#090d12]/84 backdrop-blur-md px-3 py-1.5">
+          {/* Guest Profile Badge (Generated Guest ID + Inline Editable Name) */}
+          <div className="flex items-center gap-2 rounded-xl border border-cyan-400/35 bg-[#090d12]/90 backdrop-blur-md px-3 py-1.5 text-white">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-300 shrink-0">
+              <UserRound className="h-3.5 w-3.5" />
+            </div>
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-1.5">
+                {editingName ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      commitName();
+                    }}
+                    className="flex items-center gap-1"
+                  >
+                    <input
+                      ref={nameInputRef}
+                      type="text"
+                      maxLength={16}
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      onBlur={commitName}
+                      aria-label="Edit player name"
+                      className="w-24 sm:w-28 rounded border border-cyan-400/70 bg-zinc-950 px-1.5 py-0.5 text-xs font-bold text-white outline-none"
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Save name"
+                      className="flex h-5 w-5 items-center justify-center rounded bg-cyan-400 text-zinc-950 cursor-pointer shrink-0"
+                    >
+                      <Check className="h-3 w-3" />
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setEditingName(true)}
+                    title="Click to edit player name"
+                    className="group flex items-center gap-1 text-xs font-bold text-white hover:text-cyan-200 cursor-pointer max-w-[120px]"
+                  >
+                    <span className="truncate">{save.playerName}</span>
+                    <Pencil className="h-2.5 w-2.5 text-zinc-400 group-hover:text-cyan-300 shrink-0" />
+                  </button>
+                )}
+              </div>
+              <div className="font-mono text-[9px] font-semibold tracking-wider text-cyan-300/90">
+                {save.playerId} · Guest
+              </div>
+            </div>
+          </div>
+
+          <div className="hidden xl:flex items-center gap-2.5 rounded-xl border border-white/12 bg-[#090d12]/84 backdrop-blur-md px-3 py-1.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-sky-400/75 bg-zinc-950/90 font-display text-xs font-bold text-white tabular-nums">
               {save.level}
             </div>
-            <div className="w-[96px]">
+            <div className="w-[88px]">
               <div className="flex items-center justify-between text-[9px] font-bold tracking-wider text-zinc-300 uppercase">
                 <span>Rank XP</span>
                 <span className="text-amber-300 tabular-nums">{save.xp}/100</span>
@@ -289,74 +352,84 @@ export function HomeFrontPage({
       {/* WIDE LANDSCAPE 2-COLUMN SIDE-BY-SIDE GRID (padding: 20px, gap: 20px, zero scrolling) */}
       <div className="mx-auto w-full max-w-[1440px] flex flex-col gap-3">
         <div className="pointer-events-auto grid grid-cols-2 gap-[20px] items-end">
-          {/* LEFT COLUMN: Driver Quick-Select + Watch & Earn + Store/Ad-Free */}
+          {/* LEFT COLUMN: Shop & VIP + Track Selector + Driver Quick-Select */}
           <div className="flex flex-col gap-3">
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => (rewardReady ? onClaimFreeReward() : undefined)}
-                disabled={!rewardReady}
-                className={`group flex flex-1 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left backdrop-blur-md transition-transform ${
-                  rewardReady
-                    ? 'border-amber-400/75 bg-gradient-to-r from-[#2c254f]/95 via-[#3f316d]/90 to-[#1f2937]/92 hover:scale-[1.01] cursor-pointer'
-                    : 'border-white/15 bg-zinc-950/80 opacity-85 cursor-default'
-                }`}
-              >
-                <div className="flex flex-col min-w-0">
-                  <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-amber-300 uppercase">
-                    {adBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300 shrink-0" />
-                    ) : (
-                      <Video className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                    )}
-                    <span className="truncate">
-                      {adBusy ? 'Loading Ad...' : rewardReady ? 'Watch Ad & Earn' : 'Next Reward'}
-                    </span>
-                  </div>
-                  <div className="font-display italic text-base sm:text-lg font-bold leading-tight text-amber-300 tabular-nums truncate">
-                    {adBusy ? 'Please wait' : rewardReady ? '500 Coins' : cooldownLabel}
-                  </div>
-                </div>
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-300 shrink-0">
-                  <Coins className="h-4 w-4" />
-                </div>
-              </button>
+            <button
+              type="button"
+              onClick={() => onOpenStore('featured')}
+              className="flex items-center justify-between gap-3 rounded-xl border border-sky-400/50 bg-gradient-to-r from-[#0f253c]/95 via-[#17365d]/90 to-[#1d4ed8]/88 px-4 py-2.5 text-left backdrop-blur-md transition-transform hover:scale-[1.01] cursor-pointer"
+            >
+              <div className="flex flex-col leading-tight min-w-0">
+                <span className="text-[10px] font-semibold tracking-wider text-sky-200 uppercase truncate">
+                  {save.vipPass ? 'VIP Active' : 'Upgrades & Bundles'}
+                </span>
+                <span className="font-display italic text-sm sm:text-base font-bold tracking-wide text-white uppercase truncate">
+                  {save.vipPass ? 'Open VIP Shop' : 'Shop & VIP Store'}
+                </span>
+              </div>
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-sky-300/45 bg-sky-500/25 text-white shrink-0">
+                {save.vipPass ? <Crown className="h-4 w-4 text-amber-300" /> : <ShoppingBag className="h-4 w-4" />}
+              </div>
+            </button>
 
-              <button
-                type="button"
-                onClick={() => onOpenStore('featured')}
-                className={`flex flex-1 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left backdrop-blur-md transition-transform hover:scale-[1.01] cursor-pointer ${
-                  save.adFree
-                    ? 'border-emerald-400/45 bg-emerald-950/85'
-                    : 'border-sky-400/50 bg-gradient-to-r from-[#0f253c]/95 to-[#1d4ed8]/88'
-                }`}
-              >
-                <div className="flex flex-col leading-tight min-w-0">
-                  <span className="text-[10px] font-semibold tracking-wider text-zinc-200 uppercase truncate">
-                    {save.adFree ? 'Ads removed' : 'Shop & VIP'}
-                  </span>
-                  <span className="font-display italic text-sm sm:text-base font-bold tracking-wide text-white uppercase truncate">
-                    {save.adFree ? 'Ad-Free' : 'Go Ad-Free'}
+            {/* Compact Track & Difficulty Selector (Easy / Medium / Hard) */}
+            <div className="flex flex-col gap-1.5 rounded-2xl border border-white/15 bg-[#090d14]/88 backdrop-blur-md px-3.5 py-2.5 text-white">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <MapPin className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 truncate">
+                    Circuit · {(TRACK_SPECS.find((t) => t.id === save.selectedTrack) ?? TRACK_SPECS[0]).timeOfDay}
                   </span>
                 </div>
-                <div
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border shrink-0 ${
-                    save.adFree
-                      ? 'border-emerald-300/50 bg-emerald-500/25 text-emerald-300'
-                      : 'border-red-300/60 bg-red-600/90 text-white'
-                  }`}
-                >
-                  {save.adFree ? <Crown className="h-4 w-4" /> : <Ban className="h-4 w-4" />}
-                </div>
-              </button>
+                <span className="text-[10px] font-bold text-zinc-400 tabular-nums shrink-0">
+                  {(TRACK_SPECS.find((t) => t.id === save.selectedTrack) ?? TRACK_SPECS[0]).lengthLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {TRACK_SPECS.map((track) => {
+                  const active = save.selectedTrack === track.id;
+                  const diffTone =
+                    track.difficulty === 'easy'
+                      ? 'text-emerald-300 border-emerald-400/50 bg-emerald-500/15'
+                      : track.difficulty === 'medium'
+                        ? 'text-amber-300 border-amber-400/50 bg-amber-500/15'
+                        : 'text-rose-300 border-rose-400/50 bg-rose-500/15';
+                  return (
+                    <button
+                      key={track.id}
+                      type="button"
+                      onClick={() => onSelectTrack(track.id)}
+                      className={`flex flex-col items-start gap-0.5 rounded-xl border px-2 py-1.5 text-left transition-all cursor-pointer min-w-0 ${
+                        active
+                          ? 'border-amber-400 bg-amber-400/18 text-white'
+                          : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span
+                          className={`rounded border px-1 py-px text-[8px] font-extrabold uppercase tracking-wider leading-tight ${diffTone}`}
+                        >
+                          {track.difficultyLabel}
+                        </span>
+                        <span className="text-[8px] font-semibold text-zinc-400 tabular-nums">
+                          {track.lengthLabel}
+                        </span>
+                      </div>
+                      <span className="w-full truncate text-[10px] font-bold leading-tight">
+                        {track.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Compact Driver Quick Select Card */}
-            <div className="flex flex-col justify-between gap-2 rounded-2xl border border-white/15 bg-[#090d14]/88 backdrop-blur-md px-4 py-3 text-white">
+            <div className="flex flex-col justify-between gap-1.5 rounded-2xl border border-white/15 bg-[#090d14]/88 backdrop-blur-md px-3.5 py-2.5 text-white">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <UserRound className="h-4 w-4 text-sky-400 shrink-0" />
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                  <UserRound className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300">
                     Driver · {activeDriver.role}
                   </span>
                 </div>
@@ -376,14 +449,14 @@ export function HomeFrontPage({
                       key={d.id}
                       type="button"
                       onClick={() => onSelectDriver(d.id)}
-                      className={`flex items-center justify-center gap-2 rounded-xl border px-2 py-2 text-center transition-all cursor-pointer ${
+                      className={`flex items-center justify-center gap-2 rounded-xl border px-2 py-1.5 text-center transition-all cursor-pointer ${
                         active
                           ? 'border-sky-400 bg-sky-500/22 text-white'
                           : 'border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:text-white'
                       }`}
                     >
                       <span
-                        className="h-3 w-3 rounded-full border border-white/60 shrink-0"
+                        className="h-2.5 w-2.5 rounded-full border border-white/60 shrink-0"
                         style={{ backgroundColor: d.suitColor }}
                       />
                       <span className="text-[11px] font-bold leading-tight truncate">

@@ -4,13 +4,15 @@ import {
   Coins,
   Flag,
   Flame,
+  Loader2,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   Minus,
   Pause,
   Play,
   Plus,
-  Video,
   Volume2,
   VolumeX,
   ArrowLeft,
@@ -18,20 +20,22 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { ControlInput, HudSnapshot } from '../game/types';
+import { VoiceStateSnapshot } from '../game/voiceChat';
 
 interface HudProps {
   hud: HudSnapshot;
   coins: number;
-  adFree?: boolean;
-  adBusy?: boolean;
   isTouch: boolean;
+  isMultiplayer?: boolean;
+  voiceState?: VoiceStateSnapshot;
+  activeSpeakers?: string[];
+  onToggleMic?: () => void;
   onPauseToggle: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
   onChangeVolume: (volume: number) => void;
   onRestart: () => void;
   onMenu: () => void;
-  onWatchAdCoins: () => void;
   onTouchInput: (patch: Partial<ControlInput>) => void;
   onShiftUp: () => void;
   onShiftDown: () => void;
@@ -49,16 +53,17 @@ function formatTime(ms: number): string {
 export function Hud({
   hud,
   coins,
-  adFree = false,
-  adBusy = false,
   isTouch,
+  isMultiplayer = false,
+  voiceState,
+  activeSpeakers = [],
+  onToggleMic,
   onPauseToggle,
   onCycleCamera,
   onToggleMute,
   onChangeVolume,
   onRestart,
   onMenu,
-  onWatchAdCoins,
   onTouchInput,
   onShiftUp,
   onShiftDown,
@@ -250,9 +255,7 @@ export function Hud({
       className="pointer-events-none fixed inset-0 z-10 flex h-dvh w-screen flex-col justify-between overflow-hidden select-none touch-manipulation"
       style={{
         paddingTop: 'max(0.875rem, env(safe-area-inset-top))',
-        paddingBottom: !adFree
-          ? 'calc(52px + max(0.65rem, env(safe-area-inset-bottom)))'
-          : 'max(0.875rem, env(safe-area-inset-bottom))',
+        paddingBottom: 'max(0.875rem, env(safe-area-inset-bottom))',
         paddingLeft: 'max(1rem, env(safe-area-inset-left))',
         paddingRight: 'max(1rem, env(safe-area-inset-right))',
         WebkitUserSelect: 'none',
@@ -388,9 +391,44 @@ export function Hud({
           </div>
         )}
 
+        {/* Live Voice Speaking Badge (top-center during multiplayer races) */}
+        {isMultiplayer && activeSpeakers.length > 0 && (
+          <div className={`${glassCard} hidden sm:flex items-center gap-2 rounded-xl border-emerald-400/60 bg-emerald-950/70 px-3 py-1.5 text-emerald-100 shadow-[0_0_20px_rgba(52,211,153,0.3)]`}>
+            <Mic className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+            <span className="max-w-[200px] truncate text-xs font-bold">
+              {activeSpeakers.join(', ')}
+            </span>
+          </div>
+        )}
+
         {/* Right corner: Utility buttons + Minimap */}
         <div className="flex flex-col items-end gap-2">
           <div className="pointer-events-auto flex items-center gap-1.5">
+            {isMultiplayer && onToggleMic && voiceState && (
+              <button
+                type="button"
+                onClick={onToggleMic}
+                disabled={voiceState.micBusy}
+                title={voiceState.micOn ? 'Mute microphone' : 'Unmute microphone'}
+                aria-label={voiceState.micOn ? 'Mute microphone' : 'Unmute microphone'}
+                className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 backdrop-blur-md text-[11px] font-bold transition-all active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 ${
+                  voiceState.micOn
+                    ? voiceState.localSpeaking
+                      ? 'border-emerald-300 bg-emerald-500/35 text-emerald-100 shadow-[0_0_20px_rgba(52,211,153,0.55)]'
+                      : 'border-emerald-400/65 bg-emerald-500/22 text-emerald-200 hover:bg-emerald-500/32'
+                    : 'border-white/15 bg-zinc-950/60 text-zinc-200 hover:bg-zinc-800/80'
+                }`}
+              >
+                {voiceState.micBusy ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : voiceState.micOn ? (
+                  <Mic className="h-4 w-4" />
+                ) : (
+                  <MicOff className="h-4 w-4 text-rose-400" />
+                )}
+                <span className="hidden sm:inline">{voiceState.micOn ? 'Mic' : 'Muted'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onCycleCamera}
@@ -524,22 +562,27 @@ export function Hud({
               />
             </div>
             <div className="mt-4 flex flex-col gap-2.5">
+              {isMultiplayer && onToggleMic && voiceState && (
+                <button
+                  type="button"
+                  onClick={onToggleMic}
+                  disabled={voiceState.micBusy}
+                  className={`w-full inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-60 ${
+                    voiceState.micOn
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                      : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10'
+                  }`}
+                >
+                  {voiceState.micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5 text-rose-400" />}
+                  {voiceState.micOn ? 'Mute Voice Chat' : 'Unmute Voice Chat'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onPauseToggle}
                 className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-500 active:scale-[0.98] cursor-pointer"
               >
                 Resume
-              </button>
-              <button
-                type="button"
-                onClick={onWatchAdCoins}
-                disabled={adBusy}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/55 bg-amber-500/20 px-4 py-2.5 text-sm font-bold text-amber-200 transition-colors hover:bg-amber-500/35 disabled:opacity-60 active:scale-[0.98] cursor-pointer"
-              >
-                <Video className="h-4 w-4 text-amber-300" />
-                <Coins className="h-4 w-4 text-amber-300" />
-                {adBusy ? 'Loading Ad...' : 'Watch & Earn +500 Coins'}
               </button>
               <button
                 type="button"

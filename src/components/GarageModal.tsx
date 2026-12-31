@@ -12,7 +12,6 @@ import {
   Star,
   Sticker,
   UserRound,
-  Video,
   Volume2,
   VolumeX,
   Wrench,
@@ -56,7 +55,6 @@ interface GarageModalProps {
   onCameraPreset: (preset: GarageCameraPreset) => void;
   onToggleMute: () => void;
   onOpenSettings: () => void;
-  onWatchAdCoins: () => void;
   onDriveNow: () => void;
 }
 
@@ -88,7 +86,6 @@ export function GarageModal({
   onCameraPreset,
   onToggleMute,
   onOpenSettings,
-  onWatchAdCoins,
   onDriveNow,
 }: GarageModalProps) {
   const [tab, setTab] = useState<GarageTab>('paint');
@@ -102,7 +99,7 @@ export function GarageModal({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-4">
-      {/* Top Floating Bar: Car/Camera Presets (left) | Coins + Watch Ad + Close (right) */}
+      {/* Top Floating Bar: Camera Presets (left) | Coins + Close (right) */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#090d14]/75 backdrop-blur-xl px-2 py-1.5 text-white">
           <Camera className="h-3.5 w-3.5 text-sky-400 ml-1 shrink-0" />
@@ -127,14 +124,6 @@ export function GarageModal({
             <Coins className="h-4 w-4 text-amber-400 shrink-0" />
             <span className="font-display text-sm font-bold">{save.credits.toLocaleString()}</span>
           </div>
-          <button
-            type="button"
-            onClick={onWatchAdCoins}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/20 backdrop-blur-xl px-3 py-1.5 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-500/35 cursor-pointer"
-          >
-            <Video className="h-3.5 w-3.5 text-amber-300" />
-            Watch &amp; Earn +500 Coins
-          </button>
           <button
             type="button"
             onClick={onOpenSettings}

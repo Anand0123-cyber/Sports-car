@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Building2, Loader2, RotateCcw, Trees, Upload, Volume2, VolumeX, X } from 'lucide-react';
+import { Building2, Loader2, RotateCcw, Trees, Upload, UserRound, Volume2, VolumeX, X } from 'lucide-react';
 import { SaveData } from '../game/types';
 import { CustomTreePackInfo } from '../game/foliage';
 import { CustomBuildingPackInfo } from '../game/buildings';
@@ -14,6 +14,7 @@ interface SettingsModalProps {
   onResetBuildings: () => void;
   onToggleMute: () => void;
   onChangeVolume: (volume: number) => void;
+  onUpdatePlayerName: (name: string) => void;
   onResetProgress: () => void;
   onClose: () => void;
 }
@@ -28,6 +29,7 @@ export function SettingsModal({
   onResetBuildings,
   onToggleMute,
   onChangeVolume,
+  onUpdatePlayerName,
   onResetProgress,
   onClose,
 }: SettingsModalProps) {
@@ -91,6 +93,33 @@ export function SettingsModal({
         </div>
 
         <div className="mt-4 space-y-3">
+          {/* Guest Account Profile Card */}
+          <div className="rounded-xl border border-cyan-400/30 bg-cyan-950/20 px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-300">
+                <UserRound className="h-3.5 w-3.5" />
+                Guest Account
+              </span>
+              <span className="rounded-md border border-cyan-400/35 bg-zinc-950/80 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-300">
+                {save.playerId}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <label htmlFor="settings-guest-name" className="text-[11px] font-medium text-zinc-400 shrink-0">
+                Display Name
+              </label>
+              <input
+                id="settings-guest-name"
+                type="text"
+                maxLength={16}
+                value={save.playerName}
+                onChange={(e) => onUpdatePlayerName(e.target.value)}
+                placeholder="Racer name"
+                className="min-w-0 flex-1 rounded-lg border border-white/15 bg-zinc-950 px-2.5 py-1.5 text-xs font-semibold text-white placeholder:text-zinc-500 focus:border-cyan-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
           <div className="rounded-xl border border-white/10 bg-zinc-900 px-4 py-3 space-y-2.5">
             <button
               type="button"
@@ -267,7 +296,7 @@ export function SettingsModal({
 
           <div className="rounded-xl border border-white/10 bg-zinc-900/70 px-4 py-3 text-xs text-zinc-400 tabular-nums">
             Level {save.level} · Nitro Lv.{save.nitroLevel} · {save.wins} {save.wins === 1 ? 'win' : 'wins'} ·{' '}
-            {save.vipPass ? 'VIP active' : save.adFree ? 'Ad-Free active' : 'Standard'}
+            {save.vipPass ? 'VIP active' : 'Guest Profile'}
           </div>
 
           <a
@@ -284,7 +313,7 @@ export function SettingsModal({
               onClick={() => setConfirmReset(true)}
               className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/20 cursor-pointer"
             >
-              Reset saved progress
+              Reset / New Guest Account
             </button>
           ) : (
             <div className="flex gap-2">
@@ -297,7 +326,7 @@ export function SettingsModal({
                 }}
                 className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-500 cursor-pointer"
               >
-                Confirm reset
+                Confirm New Guest
               </button>
               <button
                 type="button"

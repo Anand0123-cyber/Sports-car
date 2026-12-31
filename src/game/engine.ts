@@ -248,6 +248,12 @@ export class ApexGameEngine {
   private playerPrevS = 0;
   private playerLateral = 0;
   private playerLateralVel = 0;
+  private playerPos = new THREE.Vector3();
+  private playerYaw = 0;
+  private playerYawVel = 0;
+  private playerPitch = 0;
+  private playerRoll = 0;
+  private playerWrongWay = false;
   private playerSpeedKmh = 0;
   private playerSteer = 0;
   private playerDriftAngle = 0;
@@ -402,7 +408,7 @@ export class ApexGameEngine {
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.75;
 
-    const camera = new THREE.PerspectiveCamera(62, initW / initH, 0.2, 1100);
+    const camera = new THREE.PerspectiveCamera(62, initW / initH, 0.2, 3800);
     this.camera = camera;
 
     // Smooth 360° OrbitControls enabled during Garage customization mode
@@ -1385,7 +1391,16 @@ export class ApexGameEngine {
     this.shakeIntensity = 0;
     this.hitCooldown = 0;
 
-    this.applyCarTransform(this.playerRig, this.playerS, this.playerLateral, 0, 0, 0, 0, false);
+    const startFrame = this.track.getFrameAtS(this.playerS, _tmpFrame);
+    this.playerPos.copy(startFrame.point).addScaledVector(startFrame.right, this.playerLateral);
+    this.playerPos.y += 0.02;
+    this.playerYaw = Math.atan2(-startFrame.tangent.x, -startFrame.tangent.z);
+    this.playerPitch = Math.asin(THREE.MathUtils.clamp(startFrame.tangent.y, -0.5, 0.5));
+    this.playerRoll = 0;
+    this.playerYawVel = 0;
+    this.playerWrongWay = false;
+
+    this.applyManualCarTransform(this.playerRig, 0, 0, false, false);
     for (const r of this.rivals) {
       this.applyCarTransform(r.rig, r.s, r.lateral, 0, 0, 0, 0, false);
     }
@@ -1799,6 +1814,37 @@ export class ApexGameEngine {
     s.yaw = yaw;
     s.life = 0;
     s.maxLife = 6.5;
+  }
+
+  private applyManualCarTransform(
+    rig: SupercarRig,
+    steer: number,
+    wheelSpin: number,
+    braking: boolean,
+    nitroActive = false
+  ): void {
+    rig.root.position.copy(this.playerPos);
+    rig.root.rotation.set(0, this.playerYaw + this.playerDriftAngle, 0);
+    rig.chassis.rotation.x = this.playerPitch;
+    rig.chassis.rotation.z = this.playerRoll;
+
+    for (const p of rig.frontSteerPivots) {
+      p.rotation.y = -steer * 0.42;
+    }
+    for (const w of rig.wheels) {
+      w.rotation.x -= wheelSpin;
+    }
+
+    const isNight = this.getTrackSpec().isNight;
+    rig.tailLightMat.emissiveIntensity = braking ? 5.2 : isNight ? 2.6 : 1.3;
+
+    for (const flame of rig.nitroFlames) {
+      flame.visible = nitroActive;
+      if (nitroActive) {
+        const flicker = 0.8 + Math.random() * 0.65;
+        flame.scale.set(1, 1, flicker * 1.45);
+      }
+    }
   }
 
   private applyCarTransform(
@@ -2335,51 +2381,125 @@ export class ApexGameEngine {
       }
     }
 
-    // High-speed downforce grip & lateral traction (car hugs corners cleanly at 300–550 KM/H)
-    const aeroGrip = 1 + THREE.MathUtils.clamp((this.playerSpeedKmh - 180) / 280, 0, 1) * 0.42;
-    const speedFactor = THREE.MathUtils.clamp(this.playerSpeedKmh / 160, 0.28, 1.15);
-    const highSpeedStability = THREE.MathUtils.lerp(
-      1.0,
-      0.86,
-      THREE.MathUtils.clamp((this.playerSpeedKmh - 320) / 220, 0, 1)
-    );
-    const maxLatVel = (11.5 + (wantsDrift ? 2.8 : 0)) * carSpec.handling * handleMult * highSpeedStability;
-    const desiredLatVel = this.playerSteer * maxLatVel * speedFactor;
-    const lateralDamp = (wantsDrift ? 6.5 : 11.2) * aeroGrip;
-    this.playerLateralVel = THREE.MathUtils.damp(this.playerLateralVel, desiredLatVel, lateralDamp, dt);
-    this.playerLateral += this.playerLateralVel * dt;
-
-    const wallLimit = halfW - 1.1;
-    if (Math.abs(this.playerLateral) > wallLimit) {
-      this.playerLateral = Math.sign(this.playerLateral) * wallLimit;
-      this.playerLateralVel *= -0.18;
-      this.playerSpeedKmh = Math.max(70, this.playerSpeedKmh * 0.92);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
-      if (this.hitCooldown <= 0) {
-        this.careerCollisions += 1;
-        this.audio.playImpact(false, THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0.25, 1));
-        this.hitCooldown = 0.35;
-      }
-      // Metallic orange wall scrape sparks
-      const pf = this.track.getFrameAtS(this.playerS, _tmpFrame);
-      _tmpVecA.copy(pf.point).addScaledVector(pf.right, this.playerLateral + Math.sign(this.playerLateral) * 0.9);
-      _tmpVecA.y += 0.45;
-      for (let k = 0; k < 5; k++) {
-        _tmpVecB.set((Math.random() - 0.5) * 8, 2 + Math.random() * 5, (Math.random() - 0.5) * 8);
-        this.spawnParticle(_tmpVecA, _tmpVecB, 0.22, 0.3, 'spark');
-      }
-    }
-
-    // Advance along spline (1.8x 3D world velocity boost for blistering sensation of speed)
+    // 100% MANUAL STEERING & WORLD-SPACE HEADING PHYSICS (ZERO track-following or spline snapping)
     const netSpeedKmh = this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1 ? -this.reverseSpeedKmh : this.playerSpeedKmh;
+    const absSpeed = Math.abs(netSpeedKmh);
+    const steeringActive = Math.abs(this.playerSteer) > 0.04;
+    const directionSign = netSpeedKmh >= -0.1 ? 1 : -1;
+    const driftBonus = wantsDrift ? 1.38 : 1.0;
+
+    // Car heading rotates smoothly ONLY while holding Left/Right steering input;
+    // releasing steering keeps the car driving straight along its current heading.
+    const speedSteerScale =
+      absSpeed < 1.5
+        ? steeringActive && (this.input.throttle || this.input.brake || this.reverseSpeedKmh > 0.1)
+          ? 0.45
+          : 0
+        : THREE.MathUtils.clamp(absSpeed / 48, 0.35, 1.0) *
+          THREE.MathUtils.lerp(1.0, 0.72, THREE.MathUtils.clamp((absSpeed - 220) / 300, 0, 1));
+    const maxTurnRate = 1.65 * carSpec.handling * handleMult * driftBonus;
+    const targetYawVel = -this.playerSteer * maxTurnRate * speedSteerScale * directionSign;
+    this.playerYawVel = THREE.MathUtils.damp(this.playerYawVel, targetYawVel, wantsDrift ? 7.5 : 13.0, dt);
+    this.playerYaw += this.playerYawVel * dt;
+
+    // Forward vector strictly from player's own heading angle (car forward is local -Z)
+    const fwdX = -Math.sin(this.playerYaw);
+    const fwdZ = -Math.cos(this.playerYaw);
+    const rightX = Math.cos(this.playerYaw);
+    const rightZ = -Math.sin(this.playerYaw);
+
+    // Move strictly straight along the car's own current heading (1.8x world velocity scale)
     const worldSpeed = (netSpeedKmh / 6.1) * 1.8;
-    const ds = worldSpeed * dt;
-    this.playerPrevS = this.playerS;
-    this.playerS = ((this.playerS + ds) % len + len) % len;
-    if (ds > 0) {
-      this.totalProgress += ds;
-      this.distanceKm += (this.playerSpeedKmh / 3600) * dt;
+    const dsForward = worldSpeed * dt;
+    this.playerPos.x += fwdX * dsForward;
+    this.playerPos.z += fwdZ * dsForward;
+
+    // Track projection is READ-ONLY for road elevation, boundary collision, lap progress & minimap
+    const closestS = this.track.findClosestS(this.playerPos, this.playerS);
+    const nearestFrame = this.track.getFrameAtS(closestS, _tmpFrame);
+    const relX = this.playerPos.x - nearestFrame.point.x;
+    const relZ = this.playerPos.z - nearestFrame.point.z;
+    let lateral = relX * nearestFrame.right.x + relZ * nearestFrame.right.z;
+
+    // Keep car resting on the road elevation and pitch smoothly along its OWN heading slope
+    this.playerPos.y = nearestFrame.point.y + 0.02;
+    const slopeAlongHeading = (fwdX * nearestFrame.tangent.x + fwdZ * nearestFrame.tangent.z) * nearestFrame.tangent.y;
+    const targetPitch = Math.asin(THREE.MathUtils.clamp(slopeAlongHeading, -0.4, 0.4));
+    this.playerPitch = THREE.MathUtils.damp(this.playerPitch, targetPitch, 10, dt);
+
+    // Track body roll purely from manual steering force (never auto-aligns yaw)
+    const desiredLatForce = this.playerSteer * (absSpeed / 120) * 6.5;
+    this.playerLateralVel = THREE.MathUtils.damp(this.playerLateralVel, desiredLatForce, 10, dt);
+    this.playerRoll = THREE.MathUtils.damp(
+      this.playerRoll,
+      THREE.MathUtils.clamp(this.playerYawVel * (absSpeed / 260) * 0.095, -0.14, 0.14),
+      10,
+      dt
+    );
+
+    // Outer barrier / wall collision: clamps position flush against wall WITHOUT auto-turning heading!
+    const wallLimit = halfW - 1.1;
+    if (Math.abs(lateral) > wallLimit) {
+      const sideSign = Math.sign(lateral);
+      const penetration = Math.abs(lateral) - wallLimit;
+      const wallNormalX = -sideSign * nearestFrame.right.x;
+      const wallNormalZ = -sideSign * nearestFrame.right.z;
+
+      this.playerPos.x += wallNormalX * penetration;
+      this.playerPos.z += wallNormalZ * penetration;
+      lateral = sideSign * wallLimit;
+
+      // Velocity dot wall normal (< 0 when heading directly into the barrier)
+      const moveDirSign = dsForward >= 0 ? 1 : -1;
+      const vn = fwdX * moveDirSign * wallNormalX + fwdZ * moveDirSign * wallNormalZ;
+      if (vn < 0) {
+        const impactSeverity = Math.abs(vn);
+        // Slow down via wall friction/impact without forcibly rotating the car along the road
+        const slowFactor =
+          impactSeverity > 0.35
+            ? Math.max(0.25, 1 - impactSeverity * 2.4 * dt - (this.hitCooldown <= 0 ? impactSeverity * 0.28 : 0))
+            : Math.max(0.75, 1 - (0.45 + impactSeverity * 1.6) * dt);
+        this.playerSpeedKmh *= slowFactor;
+        if (this.reverseSpeedKmh > 0.1) {
+          this.reverseSpeedKmh *= slowFactor;
+        }
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.12 + impactSeverity * 0.2);
+
+        if (this.hitCooldown <= 0 && absSpeed > 25) {
+          this.careerCollisions += 1;
+          this.audio.playImpact(false, THREE.MathUtils.clamp(impactSeverity * (absSpeed / 280), 0.2, 1));
+          this.hitCooldown = 0.35;
+        }
+
+        // Metallic orange wall scrape sparks directly at contact point
+        if (absSpeed > 18) {
+          _tmpVecA.copy(this.playerPos).addScaledVector(nearestFrame.right, sideSign * 0.9);
+          _tmpVecA.y += 0.45;
+          const sparkCount = impactSeverity > 0.35 ? 6 : 3;
+          for (let k = 0; k < sparkCount; k++) {
+            _tmpVecB.set(
+              wallNormalX * (2 + Math.random() * 5) + (Math.random() - 0.5) * 4,
+              2 + Math.random() * 4.5,
+              wallNormalZ * (2 + Math.random() * 5) + (Math.random() - 0.5) * 4
+            );
+            this.spawnParticle(_tmpVecA, _tmpVecB, 0.22, 0.3, 'spark');
+          }
+        }
+      }
     }
+
+    // Update read-only track progress metrics (lap counter, standing, wrong-way check, minimap)
+    let dsTrack = closestS - this.playerS;
+    if (dsTrack > len / 2) dsTrack -= len;
+    if (dsTrack < -len / 2) dsTrack += len;
+    this.playerPrevS = this.playerS;
+    this.playerS = closestS;
+    this.playerLateral = lateral;
+    this.totalProgress += dsTrack;
+    this.distanceKm += (Math.abs(this.playerSpeedKmh) / 3600) * dt;
+
+    const facingDot = fwdX * nearestFrame.tangent.x + fwdZ * nearestFrame.tangent.z;
+    this.playerWrongWay = this.phase === 'racing' && facingDot < -0.35 && this.playerSpeedKmh > 15;
 
     // Check boost pads
     for (const pad of this.track.boostPads) {
@@ -2444,35 +2564,29 @@ export class ApexGameEngine {
       }
     }
 
-    // Update rival / traffic cars + collisions + near misses
-    const playerWorldFrame = this.track.getFrameAtS(this.playerS, _tmpFrame);
-    const pRoll = THREE.MathUtils.clamp(-this.playerLateralVel * 0.011, -0.14, 0.14);
-    this.applyCarTransform(
+    // Apply strict manual world transform directly to player car
+    this.applyManualCarTransform(
       this.playerRig,
-      this.playerS,
-      this.playerLateral,
       this.playerSteer,
-      this.playerDriftAngle,
-      pRoll,
-      ds * 0.85,
+      dsForward * 0.85,
       this.input.brake,
       this.playerNitroActive
     );
 
-    // Emit small, subtle blue/white exhaust particles directly from the tailpipes (no yellow/orange boxes)
+    // Emit small, subtle blue/white exhaust particles directly from the car's own tailpipes
     if (this.playerNitroActive) {
       for (const side of [-0.26, 0.26]) {
-        _tmpVecA
-          .copy(playerWorldFrame.point)
-          .addScaledVector(playerWorldFrame.right, this.playerLateral + side)
-          .addScaledVector(playerWorldFrame.tangent, -2.52);
-        _tmpVecA.y += 0.36;
+        _tmpVecA.set(
+          this.playerPos.x + rightX * side - fwdX * 2.52,
+          this.playerPos.y + 0.34,
+          this.playerPos.z + rightZ * side - fwdZ * 2.52
+        );
         _tmpVecB.set((Math.random() - 0.5) * 0.45, (Math.random() - 0.5) * 0.3, (Math.random() - 0.5) * 0.45);
         this.spawnParticle(_tmpVecA, _tmpVecB, 0.22 + Math.random() * 0.12, 0.12, Math.random() > 0.45 ? 'nitroBlue' : 'nitroOrange');
       }
     }
 
-    // Emit light grey tire smoke + dark asphalt skid marks during drifting, hard braking, or sharp high-speed turns
+    // Emit light grey tire smoke + dark asphalt skid marks along player's own heading
     const sharpSteer = Math.abs(this.playerSteer) > 0.65 && this.playerSpeedKmh > 210;
     const hardBrake = this.input.brake && this.playerSpeedKmh > 125;
     const screechIntensity = this.playerDrifting
@@ -2483,14 +2597,14 @@ export class ApexGameEngine {
           ? THREE.MathUtils.clamp((Math.abs(this.playerSteer) - 0.5) * 1.4, 0, 0.85)
           : 0;
     if (this.playerDrifting || sharpSteer || hardBrake) {
-      const roadYaw = Math.atan2(-playerWorldFrame.tangent.x, -playerWorldFrame.tangent.z) + this.playerDriftAngle;
+      const carYaw = this.playerYaw + this.playerDriftAngle;
       for (const side of [-0.92, 0.92]) {
-        _tmpVecA
-          .copy(playerWorldFrame.point)
-          .addScaledVector(playerWorldFrame.right, this.playerLateral + side)
-          .addScaledVector(playerWorldFrame.tangent, -1.5);
-        _tmpVecA.y += 0.032;
-        this.spawnSkidMark(_tmpVecA, roadYaw);
+        _tmpVecA.set(
+          this.playerPos.x + rightX * side - fwdX * 1.5,
+          this.playerPos.y + 0.012,
+          this.playerPos.z + rightZ * side - fwdZ * 1.5
+        );
+        this.spawnSkidMark(_tmpVecA, carYaw);
 
         _tmpVecA.y += 0.22;
         _tmpVecB.set((Math.random() - 0.5) * 1.5, 1.3 + Math.random() * 1.3, (Math.random() - 0.5) * 1.5);
@@ -2553,10 +2667,12 @@ export class ApexGameEngine {
       const latGap = Math.abs(r.lateral - this.playerLateral);
 
       if (Math.abs(dsGap) < 4.4 && latGap < 2.1) {
-        // Bumped car!
-        const pushDir = this.playerLateral >= r.lateral ? 1 : -1;
-        this.playerLateral += pushDir * 0.85;
-        this.playerLateralVel = pushDir * 5.2;
+        // Bumped car! Push world position apart without snapping yaw to track tangent
+        const dx = this.playerPos.x - r.rig.root.position.x;
+        const dz = this.playerPos.z - r.rig.root.position.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        this.playerPos.x += (dx / dist) * 0.85;
+        this.playerPos.z += (dz / dist) * 0.85;
         this.playerSpeedKmh = Math.max(75, this.playerSpeedKmh * (r.isTraffic ? 0.72 : 0.88));
         this.shakeIntensity = 0.42;
         if (this.mode === 'highway') this.combo = 1;
@@ -2600,9 +2716,11 @@ export class ApexGameEngine {
         if (dsGap < -len / 2) dsGap += len;
         const latGap = Math.abs(rp.lateral - this.playerLateral);
         if (rp.hasTelemetry && Math.abs(dsGap) < 4.4 && latGap < 2.1 && this.hitCooldown <= 0) {
-          const pushDir = this.playerLateral >= rp.lateral ? 1 : -1;
-          this.playerLateral += pushDir * 0.6;
-          this.playerLateralVel = pushDir * 4.0;
+          const dx = this.playerPos.x - rp.rig.root.position.x;
+          const dz = this.playerPos.z - rp.rig.root.position.z;
+          const dist = Math.hypot(dx, dz) || 1;
+          this.playerPos.x += (dx / dist) * 0.6;
+          this.playerPos.z += (dz / dist) * 0.6;
           this.playerSpeedKmh = Math.max(85, this.playerSpeedKmh * 0.94);
           this.shakeIntensity = 0.28;
           this.audio.playImpact(true, THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0.25, 0.85));
@@ -2875,7 +2993,7 @@ export class ApexGameEngine {
       distanceKm: this.distanceKm,
       timeLeftSec: this.timeLeftSec,
       countdownValue: Math.max(0, Math.ceil(this.countdownTimer)),
-      wrongWay: false,
+      wrongWay: this.playerWrongWay,
       calloutText: this.calloutText,
       calloutKey: this.calloutKey,
       minimapPoints: pts,

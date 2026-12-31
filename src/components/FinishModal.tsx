@@ -1,11 +1,8 @@
-import { ChevronsRight, Coins, RotateCcw, Trophy, Video } from 'lucide-react';
+import { ChevronsRight, RotateCcw, Trophy } from 'lucide-react';
 import { FinishSummary } from '../game/types';
 
 interface FinishModalProps {
   summary: FinishSummary;
-  adFree: boolean;
-  adBusy?: boolean;
-  onWatchAdCoins: () => void;
   onNextLevel?: (levelId: number) => void;
   onRaceAgain: () => void;
   onReturnToGarage: () => void;
@@ -21,9 +18,6 @@ function formatTime(ms: number): string {
 
 export function FinishModal({
   summary,
-  adFree,
-  adBusy = false,
-  onWatchAdCoins,
   onNextLevel,
   onRaceAgain,
   onReturnToGarage,
@@ -47,11 +41,7 @@ export function FinishModal({
       : 'Run complete';
 
   return (
-    <div
-      className={`fixed inset-0 z-20 flex items-center justify-center bg-zinc-950/70 p-4 ${
-        !adFree ? 'pb-[68px]' : ''
-      }`}
-    >
+    <div className="fixed inset-0 z-20 flex items-center justify-center bg-zinc-950/70 p-4">
       <div className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-white/15 bg-zinc-950/95 p-5 sm:p-6 text-white">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -147,18 +137,7 @@ export function FinishModal({
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={onWatchAdCoins}
-          disabled={adBusy}
-          className="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-xl border border-amber-400/60 bg-gradient-to-r from-amber-500/25 via-amber-400/20 to-orange-500/25 px-4 py-2.5 text-sm font-bold text-amber-200 transition-colors hover:from-amber-500/35 hover:to-orange-500/35 disabled:opacity-60 active:scale-[0.98] cursor-pointer"
-        >
-          <Video className="h-4 w-4 text-amber-300" />
-          <Coins className="h-4 w-4 text-amber-300" />
-          {adBusy ? 'Loading Ad...' : 'Watch Ad & Earn 500 Coins'}
-        </button>
-
-        <div className="mt-3 flex items-center gap-2.5">
+        <div className="mt-5 flex items-center gap-2.5">
           {isCareer && careerPassed && summary.careerNextLevelId && onNextLevel && (
             <button
               type="button"

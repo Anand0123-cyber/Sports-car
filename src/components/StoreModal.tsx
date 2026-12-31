@@ -6,7 +6,6 @@ import {
   Crown,
   Gem,
   KeyRound,
-  ShieldCheck,
   Sparkles,
   Wrench,
   X,
@@ -45,25 +44,13 @@ const OFFERS: StoreOffer[] = [
     sku: 'apex_vip_pass',
     tab: 'featured',
     title: 'VIP Pass',
-    subtitle: 'Removes all ads, unlocks every supercar, doubles race credits, +500 Diamonds.',
+    subtitle: 'Unlocks every supercar, doubles race credits, and grants +500 Diamonds.',
     badge: 'Best value',
     priceLabel: '₹399 · $4.99',
     priceCurrency: 'usd',
     priceInr: 399,
     priceUsdt: 4.99,
-    grants: { vipPass: true, adFree: true, unlockAllCars: true, diamonds: 500, credits: 2500 },
-  },
-  {
-    id: 'go_ad_free',
-    sku: 'apex_go_ad_free',
-    tab: 'featured',
-    title: 'Go Ad-Free',
-    subtitle: 'Permanently removes banner and post-race ad slots across the game.',
-    priceLabel: '₹149 · $1.99',
-    priceCurrency: 'usd',
-    priceInr: 149,
-    priceUsdt: 1.99,
-    grants: { adFree: true, diamonds: 150 },
+    grants: { vipPass: true, unlockAllCars: true, diamonds: 500, credits: 2500 },
   },
   {
     id: 'starter_bundle',
@@ -194,7 +181,6 @@ interface StoreModalProps {
   onClose: () => void;
   onPurchase: (offer: StoreOffer) => void;
   onUpgradeNitro: () => void;
-  onWatchAd: () => void;
   onRedeemCode: (rawCode: string) => UnlockCodeResult;
   onTrc20Verified: (offer: StoreOffer, txId: string, amountUsdt: number) => void;
 }
@@ -205,7 +191,6 @@ export function StoreModal({
   onClose,
   onPurchase,
   onUpgradeNitro,
-  onWatchAd,
   onRedeemCode,
   onTrc20Verified,
 }: StoreModalProps) {
@@ -232,7 +217,6 @@ export function StoreModal({
 
   const isOwned = (offer: StoreOffer): boolean => {
     if (offer.id === 'vip_pass' && save.vipPass) return true;
-    if (offer.id === 'go_ad_free' && save.adFree) return true;
     return false;
   };
 
@@ -280,11 +264,6 @@ export function StoreModal({
     if (nitroMaxed || save.credits < nitroUpgradeCost) return;
     onUpgradeNitro();
     flashStatus(`Nitro upgraded to Level ${save.nitroLevel + 1}.`);
-  };
-
-  const handleAdClick = () => {
-    if (busy) return;
-    onWatchAd();
   };
 
   const handleRedeemSubmit = (e: FormEvent) => {
@@ -380,15 +359,6 @@ export function StoreModal({
                   </button>
                 ))}
               </div>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleAdClick}
-                className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap disabled:opacity-60"
-              >
-                {busy ? 'Loading…' : 'Watch Ad & Earn 500 Coins'}
-              </button>
             </div>
 
             {statusMessage && (
@@ -454,9 +424,6 @@ export function StoreModal({
                         <div className="flex items-center gap-2">
                           {offer.tab === 'featured' && offer.id === 'vip_pass' && (
                             <Crown className="h-5 w-5 text-amber-400 shrink-0" />
-                          )}
-                          {offer.tab === 'featured' && offer.id === 'go_ad_free' && (
-                            <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" />
                           )}
                           {offer.tab === 'featured' && offer.id === 'starter_bundle' && (
                             <Wrench className="h-5 w-5 text-sky-400 shrink-0" />
