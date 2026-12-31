@@ -1,6 +1,6 @@
 {
-  "appId": "com.sportscarsimulater.game",
-  "appName": "Sports Car Simulater",
+  "appId": "com.apexrun.game",
+  "appName": "Apex Run",
   "webDir": "dist",
   "bundledWebRuntime": false,
   "plugins": {
