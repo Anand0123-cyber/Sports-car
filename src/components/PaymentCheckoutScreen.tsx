@@ -40,7 +40,8 @@ interface PaymentCheckoutScreenProps {
   onShowCelebration: (title: string, label: string, subtext: string) => void;
 }
 
-const PROOF_CONFIRMATION = 'Payment Proof Sent! Check Telegram / wait for your Unlock Code.';
+const PROOF_CONFIRMATION =
+  'Payment Proof Submitted! Your payment is being verified. Your Unlock Code will be sent to you shortly—enter it below once received.';
 
 export function PaymentCheckoutScreen({
   save,

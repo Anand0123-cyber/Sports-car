@@ -28,9 +28,15 @@ import { CareerLevelsModal } from './components/CareerLevelsModal';
 import {
   initMonetizationBridge,
   showInterstitialAd,
-  showRewardedAd,
 } from './game/monetization';
-import { initAds, AD_CONFIG, showRewardedAdDetailed } from './utils/AdManager';
+import {
+  initAds,
+  AD_CONFIG,
+  isNativeAdMobAvailable,
+  showRewardedAdDetailed,
+} from './utils/AdManager';
+import { AdSlot } from './components/AdSlot';
+import { RewardedAdPreviewModal } from './components/RewardedAdPreviewModal';
 import { audioManager } from './utils/AudioManager.js';
 import { CustomTreePackInfo } from './game/foliage';
 import { CustomBuildingPackInfo } from './game/buildings';
@@ -68,6 +74,7 @@ export default function App() {
   const [customTreePack, setCustomTreePack] = useState<CustomTreePackInfo | null>(null);
   const [customBuildingPack, setCustomBuildingPack] = useState<CustomBuildingPackInfo | null>(null);
   const [adBusy, setAdBusy] = useState(false);
+  const [showAdPreviewModal, setShowAdPreviewModal] = useState(false);
   const [rewardToast, setRewardToast] = useState<{ text: string; tone: 'reward' | 'error' } | null>(null);
   const rewardToastTimerRef = useRef<number | null>(null);
 
@@ -341,12 +348,30 @@ export default function App() {
   }, []);
 
   const showRewardConfirmation = useCallback((amount: number) => {
-    showToast(`+${amount} Coins Earned!`, 'reward', 2800);
+    showToast(`+${amount} Coins!`, 'reward', 3000);
   }, [showToast]);
 
-  const handleClaimFreeReward = useCallback(() => {
-    if (adBusy) return;
+  const grantAdRewardCoins = useCallback(() => {
     audioManager.unlock();
+    audioManager.playCoin();
+    persistSave((s) => ({
+      ...s,
+      credits: s.credits + AD_CONFIG.rewardCoins,
+      lastRewardAt: Date.now(),
+    }));
+    showRewardConfirmation(AD_CONFIG.rewardCoins);
+  }, [persistSave, showRewardConfirmation]);
+
+  const handleClaimFreeReward = useCallback(() => {
+    if (adBusy || showAdPreviewModal) return;
+    audioManager.unlock();
+
+    // Browser preview fallback: simulate a 3-second rewarded ad modal
+    if (!isNativeAdMobAvailable()) {
+      setShowAdPreviewModal(true);
+      return;
+    }
+
     setAdBusy(true);
     void showRewardedAdDetailed()
       .then((outcome) => {
@@ -358,18 +383,21 @@ export default function App() {
           );
           return;
         }
-        audioManager.playCoin();
-        persistSave((s) => ({
-          ...s,
-          credits: s.credits + AD_CONFIG.rewardCoins,
-          lastRewardAt: Date.now(),
-        }));
-        showRewardConfirmation(AD_CONFIG.rewardCoins);
+        grantAdRewardCoins();
       })
       .finally(() => {
         setAdBusy(false);
       });
-  }, [adBusy, persistSave, showRewardConfirmation, showToast]);
+  }, [adBusy, grantAdRewardCoins, showAdPreviewModal, showToast]);
+
+  const handlePreviewAdComplete = useCallback(() => {
+    setShowAdPreviewModal(false);
+    grantAdRewardCoins();
+  }, [grantAdRewardCoins]);
+
+  const handlePreviewAdCancel = useCallback(() => {
+    setShowAdPreviewModal(false);
+  }, []);
 
   const handleUpgradeNitro = useCallback(() => {
     persistSave((s) => {
@@ -828,6 +856,7 @@ export default function App() {
         <Hud
           hud={hud}
           coins={save.credits}
+          adFree={save.adFree}
           adBusy={adBusy}
           isTouch={isTouch}
           onPauseToggle={handlePauseToggle}
@@ -853,6 +882,24 @@ export default function App() {
           onNextLevel={handleStartCareerLevel}
           onRaceAgain={handleRestartRace}
           onReturnToGarage={handleReturnToMenu}
+        />
+      )}
+
+      {/* Persistent Google AdMob bottom banner across Main Menu, Gameplay, and Results */}
+      {!showLoading && !save.adFree && !garageOpen && !driversOpen && !careerOpen && !storeOpen && !settingsOpen && (
+        <AdSlot
+          adFree={save.adFree}
+          placement={
+            phase === 'finished' ? 'results' : phase === 'menu' ? 'menu' : 'gameplay'
+          }
+        />
+      )}
+
+      {/* Browser preview 3-second simulated Rewarded Ad modal */}
+      {showAdPreviewModal && (
+        <RewardedAdPreviewModal
+          onComplete={handlePreviewAdComplete}
+          onCancel={handlePreviewAdCancel}
         />
       )}
 

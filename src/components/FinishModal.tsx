@@ -1,6 +1,5 @@
 import { ChevronsRight, Coins, RotateCcw, Trophy, Video } from 'lucide-react';
 import { FinishSummary } from '../game/types';
-import { AdSlot } from './AdSlot';
 
 interface FinishModalProps {
   summary: FinishSummary;
@@ -11,8 +10,6 @@ interface FinishModalProps {
   onRaceAgain: () => void;
   onReturnToGarage: () => void;
 }
-
-const RESULTS_SLOT = import.meta.env.VITE_ADSENSE_SLOT_RESULTS as string | undefined;
 
 function formatTime(ms: number): string {
   const totalSec = Math.max(0, ms / 1000);
@@ -50,8 +47,12 @@ export function FinishModal({
       : 'Run complete';
 
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center bg-zinc-950/70 p-4">
-      <div className="w-full max-w-md rounded-2xl border border-white/15 bg-zinc-950/95 p-6 text-white">
+    <div
+      className={`fixed inset-0 z-20 flex items-center justify-center bg-zinc-950/70 p-4 ${
+        !adFree ? 'pb-[68px]' : ''
+      }`}
+    >
+      <div className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-white/15 bg-zinc-950/95 p-5 sm:p-6 text-white">
         <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs font-medium text-zinc-400">
@@ -154,7 +155,7 @@ export function FinishModal({
         >
           <Video className="h-4 w-4 text-amber-300" />
           <Coins className="h-4 w-4 text-amber-300" />
-          {adBusy ? 'Loading Ad...' : 'Watch & Earn +500 Coins'}
+          {adBusy ? 'Loading Ad...' : 'Watch Ad & Earn 500 Coins'}
         </button>
 
         <div className="mt-3 flex items-center gap-2.5">
@@ -188,8 +189,6 @@ export function FinishModal({
             Home
           </button>
         </div>
-
-        {!adFree && <AdSlot placement="results" slotId={RESULTS_SLOT} className="mt-4" />}
       </div>
     </div>
   );

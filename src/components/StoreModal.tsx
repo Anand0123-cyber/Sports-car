@@ -12,7 +12,6 @@ import {
   X,
 } from 'lucide-react';
 import { SaveData } from '../game/types';
-import { showRewardedAd } from '../game/monetization';
 import { UnlockCodeResult } from '../game/payments';
 import { PaymentCheckoutScreen } from './PaymentCheckoutScreen';
 
@@ -283,17 +282,9 @@ export function StoreModal({
     flashStatus(`Nitro upgraded to Level ${save.nitroLevel + 1}.`);
   };
 
-  const handleAdClick = async () => {
+  const handleAdClick = () => {
     if (busy) return;
-    setBusy(true);
-    const rewarded = await showRewardedAd();
-    setBusy(false);
-    if (!rewarded) {
-      flashStatus('Ad was closed before completing.');
-      return;
-    }
     onWatchAd();
-    flashStatus('Rewarded ad complete — +500 Credits added.');
   };
 
   const handleRedeemSubmit = (e: FormEvent) => {
@@ -396,7 +387,7 @@ export function StoreModal({
                 onClick={handleAdClick}
                 className="rounded-lg border border-amber-400/50 bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-500/25 cursor-pointer whitespace-nowrap disabled:opacity-60"
               >
-                {busy ? 'Loading…' : 'Watch Ad · +500 Coins'}
+                {busy ? 'Loading…' : 'Watch Ad & Earn 500 Coins'}
               </button>
             </div>
 

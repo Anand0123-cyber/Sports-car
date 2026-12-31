@@ -22,6 +22,7 @@ import { ControlInput, HudSnapshot } from '../game/types';
 interface HudProps {
   hud: HudSnapshot;
   coins: number;
+  adFree?: boolean;
   adBusy?: boolean;
   isTouch: boolean;
   onPauseToggle: () => void;
@@ -48,6 +49,7 @@ function formatTime(ms: number): string {
 export function Hud({
   hud,
   coins,
+  adFree = false,
   adBusy = false,
   isTouch,
   onPauseToggle,
@@ -248,7 +250,9 @@ export function Hud({
       className="pointer-events-none fixed inset-0 z-10 flex h-dvh w-screen flex-col justify-between overflow-hidden select-none touch-manipulation"
       style={{
         paddingTop: 'max(0.875rem, env(safe-area-inset-top))',
-        paddingBottom: 'max(0.875rem, env(safe-area-inset-bottom))',
+        paddingBottom: !adFree
+          ? 'calc(52px + max(0.65rem, env(safe-area-inset-bottom)))'
+          : 'max(0.875rem, env(safe-area-inset-bottom))',
         paddingLeft: 'max(1rem, env(safe-area-inset-left))',
         paddingRight: 'max(1rem, env(safe-area-inset-right))',
         WebkitUserSelect: 'none',

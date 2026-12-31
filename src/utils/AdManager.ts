@@ -17,8 +17,9 @@ import {
 export const AD_CONFIG = {
   appId: 'ca-app-pub-4065097952336609~2530977604',
   publisherId: 'ca-app-pub-4065097952336609',
+  bannerAdUnitId: 'ca-app-pub-4065097952336609/3659750118', // Persistent bottom banner
   normalAdUnitId: 'ca-app-pub-4065097952336609/3659750118', // Interstitial / Banner
-  rewardedAdUnitId: 'ca-app-pub-4065097952336609/9615260707', // Watch & Earn +500 Coins
+  rewardedAdUnitId: 'ca-app-pub-4065097952336609/9615260707', // Watch Ad & Earn 500 Coins
   rewardCoins: 500,
   isTesting: false, // Set to true during development testing; keep false for production APK builds
 } as const;
@@ -58,6 +59,12 @@ function formatAdErrorMessage(err: unknown): string {
     return `Ad unavailable: ${raw.slice(0, 90)}`;
   }
   return 'Ad is still loading or unavailable right now. Please try again in a moment.';
+}
+
+let bannerVisible = false;
+
+export function isNativeAdMobAvailable(): boolean {
+  return isNative();
 }
 
 function isNative(): boolean {
@@ -235,19 +242,21 @@ export async function showNormalAd(): Promise<boolean> {
 }
 
 /**
- * Optional banner helper using the normal Ad Unit ID for menu screens.
+ * Persistent bottom banner ad using the hardcoded AdMob Banner Ad Unit ID.
  */
 export async function showMenuBanner(): Promise<void> {
-  if (!isNative()) return;
+  if (!isNative() || bannerVisible) return;
   try {
     await initAds();
     await AdMob.showBanner({
-      adId: AD_CONFIG.normalAdUnitId,
+      adId: AD_CONFIG.bannerAdUnitId,
       adSize: BannerAdSize.ADAPTIVE_BANNER,
       position: BannerAdPosition.BOTTOM_CENTER,
       isTesting: AD_CONFIG.isTesting,
     });
+    bannerVisible = true;
   } catch (err) {
+    bannerVisible = false;
     console.warn('[AdMob] showMenuBanner failed:', err);
   }
 }
@@ -258,6 +267,8 @@ export async function hideMenuBanner(): Promise<void> {
     await AdMob.hideBanner();
   } catch {
     // Ignore when no banner is currently active
+  } finally {
+    bannerVisible = false;
   }
 }
 

@@ -1,76 +1,69 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
+import { AD_CONFIG, hideMenuBanner, isNativeAdMobAvailable, showMenuBanner } from '../utils/AdManager';
+
+export const ADMOB_BANNER_HEIGHT_PX = 52;
 
 interface AdSlotProps {
-  slotId?: string;
-  placement: 'menu' | 'results';
+  adFree?: boolean;
+  placement?: 'persistent' | 'menu' | 'results' | 'gameplay';
   className?: string;
 }
 
-declare global {
-  interface Window {
-    adsbygoogle?: Array<Record<string, unknown>>;
-  }
-}
-
-const ADSENSE_CLIENT_ID = import.meta.env.VITE_ADSENSE_CLIENT_ID as string | undefined;
-
-export function AdSlot({ slotId, placement, className = '' }: AdSlotProps) {
-  const insRef = useRef<HTMLModElement | null>(null);
-  const configured = Boolean(ADSENSE_CLIENT_ID && slotId);
+/**
+ * Persistent Google AdMob bottom banner.
+ * - On native Android/Capacitor: displays the live AdMob adaptive banner using
+ *   AD_CONFIG.bannerAdUnitId (ca-app-pub-4065097952336609/3659750118).
+ * - On web browser preview: displays a slim, matching 52px AdMob banner preview
+ *   so bottom layout spacing can be verified immediately with zero env vars.
+ */
+export function AdSlot({ adFree = false, placement = 'persistent', className = '' }: AdSlotProps) {
+  const isNative = isNativeAdMobAvailable();
 
   useEffect(() => {
-    if (!configured || !ADSENSE_CLIENT_ID) return;
-
-    const existing = document.querySelector<HTMLScriptElement>('script[data-adsense-sdk="true"]');
-    if (!existing) {
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(
-        ADSENSE_CLIENT_ID
-      )}`;
-      script.crossOrigin = 'anonymous';
-      script.dataset.adsenseSdk = 'true';
-      document.head.appendChild(script);
+    if (!isNative) return;
+    if (adFree) {
+      void hideMenuBanner();
+      return;
     }
+    void showMenuBanner();
+    return () => {
+      void hideMenuBanner();
+    };
+  }, [adFree, isNative]);
 
-    try {
-      window.adsbygoogle = window.adsbygoogle || [];
-      window.adsbygoogle.push({});
-    } catch {
-      // Ignore ad blocker or duplicate push errors
-    }
-  }, [configured, slotId]);
+  if (adFree) return null;
 
-  if (configured) {
+  // Native Android reserves the bottom 52px footprint for the real AdMob overlay.
+  if (isNative) {
     return (
       <div
-        className={`w-full flex justify-center overflow-hidden rounded-lg border border-white/10 bg-zinc-950/80 ${className}`}
-        aria-label="Advertisement"
-      >
-        <ins
-          ref={insRef}
-          className="adsbygoogle block w-full"
-          style={{ display: 'block', minHeight: placement === 'results' ? '64px' : '48px' }}
-          data-ad-client={ADSENSE_CLIENT_ID}
-          data-ad-slot={slotId}
-          data-ad-format="horizontal"
-          data-full-width-responsive="true"
-        />
-      </div>
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[52px] bg-[#090d12]/90 ${className}`}
+      />
     );
   }
 
   return (
     <div
-      className={`w-full flex items-center justify-between gap-4 px-3.5 py-2 rounded-lg border border-dashed border-white/15 bg-zinc-950/70 text-xs text-zinc-400 ${className}`}
-      aria-label="Ad placement area"
+      role="complementary"
+      aria-label="Google AdMob Banner"
+      data-placement={placement}
+      className={`fixed inset-x-0 bottom-0 z-30 flex h-[52px] items-center justify-center border-t border-white/12 bg-[#0a0e16]/96 px-4 backdrop-blur-md ${className}`}
+      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
-      <span className="truncate">
-        Ad placement · Ready for Google AdSense
-      </span>
-      <span className="text-zinc-500 whitespace-nowrap shrink-0">
-        {placement === 'results' ? '728 × 90' : 'Banner'}
-      </span>
+      <div className="flex w-full max-w-[728px] items-center justify-between gap-3 rounded-lg border border-white/10 bg-zinc-900/90 px-3 py-1.5 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="rounded bg-amber-400 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-zinc-950 shrink-0">
+            Ad
+          </span>
+          <span className="truncate font-medium text-zinc-200">
+            Google AdMob Banner · Sports Car Simulater
+          </span>
+        </div>
+        <span className="hidden sm:inline font-mono text-[10px] text-zinc-500 whitespace-nowrap shrink-0">
+          {AD_CONFIG.bannerAdUnitId}
+        </span>
+      </div>
     </div>
   );
 }

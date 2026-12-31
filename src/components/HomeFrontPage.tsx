@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import { CAREER_LEVELS, getCareerLevel } from '../game/career';
 import { CAR_SPECS, DRIVER_SPECS, DriverId, SaveData } from '../game/types';
-import { AdSlot } from './AdSlot';
 
 interface HomeFrontPageProps {
   save: SaveData;
@@ -38,7 +37,6 @@ interface HomeFrontPageProps {
 
 const GARAGE_ART = '/src/assets/images/home_card_garage_1798437191150.jpg';
 const DRIVE_ART = '/src/assets/images/home_card_drive_1798437194339.jpg';
-const BANNER_SLOT = import.meta.env.VITE_ADSENSE_SLOT_BANNER as string | undefined;
 
 const REWARD_COOLDOWN_MS = 0;
 
@@ -163,7 +161,9 @@ export function HomeFrontPage({
       className="pointer-events-none fixed inset-0 z-10 flex h-dvh w-screen flex-col justify-between overflow-hidden"
       style={{
         paddingTop: 'max(20px, env(safe-area-inset-top))',
-        paddingBottom: 'max(16px, env(safe-area-inset-bottom))',
+        paddingBottom: !save.adFree
+          ? 'calc(52px + max(12px, env(safe-area-inset-bottom)))'
+          : 'max(16px, env(safe-area-inset-bottom))',
         paddingLeft: 'max(20px, env(safe-area-inset-left))',
         paddingRight: 'max(20px, env(safe-area-inset-right))',
       }}
@@ -307,11 +307,11 @@ export function HomeFrontPage({
                       <Video className="h-3.5 w-3.5 text-amber-300 shrink-0" />
                     )}
                     <span className="truncate">
-                      {adBusy ? 'Loading Ad...' : rewardReady ? 'Watch & Earn' : 'Next Reward'}
+                      {adBusy ? 'Loading Ad...' : rewardReady ? 'Watch Ad & Earn' : 'Next Reward'}
                     </span>
                   </div>
                   <div className="font-display italic text-base sm:text-lg font-bold leading-tight text-amber-300 tabular-nums truncate">
-                    {adBusy ? 'Please wait' : rewardReady ? '+500 Coins' : cooldownLabel}
+                    {adBusy ? 'Please wait' : rewardReady ? '500 Coins' : cooldownLabel}
                   </div>
                 </div>
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400/20 border border-amber-300/40 text-amber-300 shrink-0">
@@ -478,12 +478,6 @@ export function HomeFrontPage({
             </button>
           </div>
         </div>
-
-        {!save.adFree && (
-          <div className="pointer-events-auto">
-            <AdSlot placement="menu" slotId={BANNER_SLOT} />
-          </div>
-        )}
       </div>
     </div>
   );
