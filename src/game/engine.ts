@@ -60,6 +60,38 @@ import {
   updateDriverIdle,
   updateDriverSeated,
 } from './drivers';
+import { MultiplayerPlayerPresence, PlayerTelemetryPayload } from './multiplayer';
+
+interface RemoteRacerState {
+  playerId: string;
+  name: string;
+  carId: CarId;
+  paintHex: string;
+  rig: SupercarRig;
+  nameTag: THREE.Sprite;
+  nameTagTex: THREE.CanvasTexture;
+  targetPos: THREE.Vector3;
+  targetYaw: number;
+  targetPitch: number;
+  targetRoll: number;
+  targetSteer: number;
+  targetSpeedKmh: number;
+  targetBoost: boolean;
+  s: number;
+  lateral: number;
+  lap: number;
+  totalProgress: number;
+  hasTelemetry: boolean;
+  lastUpdateAt: number;
+  wheelAngle: number;
+  nearMissCooldown: number;
+}
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
 
 interface RacerState {
   id: string;
@@ -112,6 +144,10 @@ export interface EngineCallbacks {
     error: string | null;
     modelName: string;
   }) => void;
+  onLocalTelemetry?: (
+    telemetry: Omit<PlayerTelemetryPayload, 'playerId' | 'name' | 'carId' | 'paintHex' | 'ts'>
+  ) => void;
+  onMultiplayerFinish?: (raceTimeMs: number) => void;
 }
 
 // Module-level reusable temp objects (Zero GC in hot loop!)
@@ -180,6 +216,13 @@ export class ApexGameEngine {
   private rivalLoadToken = 0;
   private customPaintApplied = false;
   private rivals: RacerState[] = [];
+  private multiplayerActive = false;
+  private multiplayerLocalPlayerId: string | null = null;
+  private multiplayerLapsOverride: number | null = null;
+  private multiplayerGridOrder: string[] = [];
+  private remotePlayers = new Map<string, RemoteRacerState>();
+  private remoteLoadToken = 0;
+  private mpTelemetryAccum = 0;
 
   // Particle pool (InstancedMesh)
   private particleCount = 160;
@@ -871,13 +914,359 @@ export class ApexGameEngine {
     this.rivals = [];
   }
 
+  private createNameTagSprite(name: string, accentHex: string): {
+    sprite: THREE.Sprite;
+    texture: THREE.CanvasTexture;
+  } {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 84;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Rounded dark pill background
+      const padX = 14;
+      const padY = 12;
+      const w = canvas.width - padX * 2;
+      const h = canvas.height - padY * 2;
+      const r = h / 2;
+      ctx.fillStyle = 'rgba(9, 13, 20, 0.86)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(padX + r, padY);
+      ctx.lineTo(padX + w - r, padY);
+      ctx.quadraticCurveTo(padX + w, padY, padX + w, padY + r);
+      ctx.lineTo(padX + w, padY + h - r);
+      ctx.quadraticCurveTo(padX + w, padY + h, padX + w - r, padY + h);
+      ctx.lineTo(padX + r, padY + h);
+      ctx.quadraticCurveTo(padX, padY + h, padX, padY + h - r);
+      ctx.lineTo(padX, padY + r);
+      ctx.quadraticCurveTo(padX, padY, padX + r, padY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Accent paint swatch dot
+      ctx.fillStyle = accentHex || '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(padX + 28, canvas.height / 2, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Player display name
+      const safeName = (name || 'Racer').trim().slice(0, 14);
+      ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#f8fafc';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText(safeName, padX + 52, canvas.height / 2 + 1);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+
+    const mat = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(3.4, 0.9, 1);
+    sprite.position.set(0, 2.35, 0);
+    sprite.renderOrder = 10;
+    return { sprite, texture };
+  }
+
+  private clearRemotePlayers(): void {
+    this.remoteLoadToken++;
+    for (const rp of this.remotePlayers.values()) {
+      this.scene.remove(rp.rig.root);
+      rp.nameTag.material.dispose();
+      rp.nameTagTex.dispose();
+      rp.rig.dispose();
+    }
+    this.remotePlayers.clear();
+  }
+
+  public removeRemotePlayer(playerId: string): void {
+    const rp = this.remotePlayers.get(playerId);
+    if (!rp) return;
+    this.scene.remove(rp.rig.root);
+    rp.nameTag.material.dispose();
+    rp.nameTagTex.dispose();
+    rp.rig.dispose();
+    this.remotePlayers.delete(playerId);
+  }
+
+  private getGridSlotPlacement(slotIndex: number, len: number): { s: number; lateral: number; offset: number } {
+    const row = Math.floor(slotIndex / 2);
+    const lane = slotIndex % 2 === 0 ? -2.8 : 2.8;
+    const offset = 14 + row * 8.5;
+    return {
+      s: (len - offset + len) % len,
+      lateral: lane,
+      offset,
+    };
+  }
+
+  private spawnRemotePlayer(player: MultiplayerPlayerPresence, slotIndex: number): void {
+    if (!this.track) return;
+    if (this.remotePlayers.has(player.playerId)) return;
+    const tSpec = this.getTrackSpec();
+    const len = this.track.length;
+    const paint = {
+      ...PAINT_SWATCHES[0],
+      id: `mp_${player.playerId}`,
+      label: player.name,
+      hex: player.paintHex || '#38bdf8',
+    };
+    const rig = createEmptyCarRig(paint, this.shadowTexture, {
+      isNight: tSpec.isNight,
+      isOpponent: true,
+    });
+    const { sprite, texture } = this.createNameTagSprite(player.name, paint.hex);
+    rig.root.add(sprite);
+    this.scene.add(rig.root);
+
+    const slot = this.getGridSlotPlacement(slotIndex, len);
+    this.applyCarTransform(rig, slot.s, slot.lateral, 0, 0, 0, 0, false, false);
+
+    const state: RemoteRacerState = {
+      playerId: player.playerId,
+      name: player.name,
+      carId: player.carId,
+      paintHex: paint.hex,
+      rig,
+      nameTag: sprite,
+      nameTagTex: texture,
+      targetPos: rig.root.position.clone(),
+      targetYaw: rig.root.rotation.y,
+      targetPitch: rig.chassis.rotation.x,
+      targetRoll: 0,
+      targetSteer: 0,
+      targetSpeedKmh: 0,
+      targetBoost: false,
+      s: slot.s,
+      lateral: slot.lateral,
+      lap: 1,
+      totalProgress: -slot.offset,
+      hasTelemetry: false,
+      lastUpdateAt: performance.now(),
+      wheelAngle: 0,
+      nearMissCooldown: 0,
+    };
+    this.remotePlayers.set(player.playerId, state);
+
+    const kind = getPlayerModelKind(player.carId);
+    const token = this.remoteLoadToken;
+    loadCarModelTemplate(kind)
+      .then((template) => {
+        if (this.disposed || token !== this.remoteLoadToken) return;
+        const current = this.remotePlayers.get(player.playerId);
+        if (!current) return;
+        attachCarModelToRig(current.rig, kind, template, {
+          castShadows: false,
+          targetWidth: RACE_CAR_WIDTH,
+        });
+        current.rig.bodyPaintMat.color.set(current.paintHex);
+        current.rig.bodyPaintMat.metalness = 0.85;
+        current.rig.bodyPaintMat.roughness = 0.22;
+        current.rig.bodyPaintMat.clearcoat = 0.85;
+        current.rig.bodyPaintMat.envMapIntensity = 0.72;
+      })
+      .catch(() => {
+        // Keep remote car rig visible even if model load retries later
+      });
+  }
+
+  public startMultiplayerRace(opts: {
+    trackId: TrackId;
+    laps: number;
+    players: MultiplayerPlayerPresence[];
+    localPlayerId: string;
+    gridOrder: string[];
+  }): void {
+    this.audio.unlock();
+    this.audio.resetGearbox();
+    this.manualGear = 1;
+    this.reverseSpeedKmh = 0;
+    this.garageOpen = false;
+    this.orbitControls.enabled = false;
+    this.garagePresetGoal = null;
+    this.garageTargetGoal = null;
+    this.calloutText = null;
+    this.activeCareerLevel = null;
+    this.mode = 'circuit';
+    this.multiplayerActive = true;
+    this.multiplayerLocalPlayerId = opts.localPlayerId;
+    this.multiplayerLapsOverride = Math.max(1, Math.min(10, opts.laps));
+    this.multiplayerGridOrder = [...opts.gridOrder];
+    this.mpTelemetryAccum = 0;
+
+    if (this.trackId !== opts.trackId) {
+      this.trackId = opts.trackId;
+      this.rebuildWorld();
+    } else {
+      this.clearRivals();
+    }
+
+    this.clearRemotePlayers();
+    this.enterRaceCountdown();
+
+    for (const p of opts.players) {
+      if (p.playerId === opts.localPlayerId) continue;
+      const idx = opts.gridOrder.indexOf(p.playerId);
+      this.spawnRemotePlayer(p, idx >= 0 ? idx : this.remotePlayers.size + 1);
+    }
+    this.emitHud();
+  }
+
+  public syncMultiplayerLobbyPlayers(players: MultiplayerPlayerPresence[]): void {
+    if (!this.multiplayerActive) return;
+    const activeIds = new Set(players.map((p) => p.playerId));
+    for (const existingId of Array.from(this.remotePlayers.keys())) {
+      if (!activeIds.has(existingId)) {
+        this.removeRemotePlayer(existingId);
+      }
+    }
+  }
+
+  public exitMultiplayerMode(): void {
+    this.multiplayerActive = false;
+    this.multiplayerLocalPlayerId = null;
+    this.multiplayerLapsOverride = null;
+    this.multiplayerGridOrder = [];
+    this.mpTelemetryAccum = 0;
+    this.clearRemotePlayers();
+    this.returnToMenu();
+  }
+
+  public updateRemoteTelemetry(payload: PlayerTelemetryPayload): void {
+    if (!this.multiplayerActive) return;
+    if (payload.playerId === this.multiplayerLocalPlayerId) return;
+
+    let rp = this.remotePlayers.get(payload.playerId);
+    if (!rp) {
+      this.spawnRemotePlayer(
+        {
+          playerId: payload.playerId,
+          name: payload.name,
+          carId: payload.carId,
+          carName: payload.carId,
+          driverId: 'pro_racer',
+          driverName: '',
+          paintId: 'custom',
+          paintHex: payload.paintHex || '#38bdf8',
+          isHost: false,
+          joinedAt: Date.now(),
+        },
+        this.remotePlayers.size + 1
+      );
+      rp = this.remotePlayers.get(payload.playerId);
+    }
+    if (!rp) return;
+
+    rp.targetPos.set(payload.x, payload.y, payload.z);
+    rp.targetYaw = payload.yaw;
+    rp.targetPitch = payload.pitch;
+    rp.targetRoll = payload.roll;
+    rp.targetSteer = payload.steer;
+    rp.targetSpeedKmh = payload.speedKmh;
+    rp.targetBoost = payload.boost;
+    rp.lap = payload.lap;
+    rp.s = payload.s;
+    rp.lateral = payload.lateral;
+    rp.totalProgress = payload.totalProgress;
+    rp.lastUpdateAt = performance.now();
+
+    if (!rp.hasTelemetry) {
+      rp.hasTelemetry = true;
+      rp.rig.root.position.copy(rp.targetPos);
+      rp.rig.root.rotation.set(0, rp.targetYaw, 0);
+    }
+  }
+
+  private emitLocalTelemetry(): void {
+    if (!this.multiplayerActive || !this.playerRig || !this.callbacks.onLocalTelemetry) return;
+    this.callbacks.onLocalTelemetry({
+      x: Number(this.playerRig.root.position.x.toFixed(2)),
+      y: Number(this.playerRig.root.position.y.toFixed(2)),
+      z: Number(this.playerRig.root.position.z.toFixed(2)),
+      yaw: Number(this.playerRig.root.rotation.y.toFixed(4)),
+      pitch: Number(this.playerRig.chassis.rotation.x.toFixed(4)),
+      roll: Number(this.playerRig.chassis.rotation.z.toFixed(4)),
+      steer: Number(this.playerSteer.toFixed(3)),
+      speedKmh: Math.round(this.playerSpeedKmh),
+      boost: this.playerNitroActive,
+      lap: this.lap,
+      s: Number(this.playerS.toFixed(2)),
+      lateral: Number(this.playerLateral.toFixed(2)),
+      totalProgress: Number(this.totalProgress.toFixed(2)),
+    });
+  }
+
+  private stepRemotePlayers(dt: number): void {
+    if (!this.multiplayerActive || this.remotePlayers.size === 0) return;
+    const alpha = 1 - Math.exp(-14 * dt);
+    const isNight = this.getTrackSpec().isNight;
+
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.hasTelemetry) {
+        rp.rig.root.position.lerp(rp.targetPos, alpha);
+        const nextYaw = lerpAngle(rp.rig.root.rotation.y, rp.targetYaw, alpha);
+        rp.rig.root.rotation.set(0, nextYaw, 0);
+        rp.rig.chassis.rotation.x = THREE.MathUtils.lerp(
+          rp.rig.chassis.rotation.x,
+          rp.targetPitch,
+          alpha
+        );
+        rp.rig.chassis.rotation.z = THREE.MathUtils.lerp(
+          rp.rig.chassis.rotation.z,
+          rp.targetRoll,
+          alpha
+        );
+      }
+      for (const p of rp.rig.frontSteerPivots) {
+        p.rotation.y = THREE.MathUtils.lerp(p.rotation.y, -rp.targetSteer * 0.42, alpha);
+      }
+      const rds = (rp.targetSpeedKmh / 6.1) * 1.8 * dt;
+      rp.wheelAngle = rds * 0.85;
+      for (const w of rp.rig.wheels) {
+        w.rotation.x -= rp.wheelAngle;
+      }
+      rp.rig.tailLightMat.emissiveIntensity = isNight ? 2.6 : 1.3;
+      for (const flame of rp.rig.nitroFlames) {
+        flame.visible = rp.targetBoost;
+        if (rp.targetBoost) {
+          flame.scale.set(1, 1, (0.8 + Math.random() * 0.65) * 1.45);
+        }
+      }
+    }
+  }
+
   private resetGridPositions(): void {
     if (!this.track || !this.playerRig) return;
     this.clearRivals();
     const len = this.track.length;
     const tSpec = this.getTrackSpec();
 
-    if (this.mode === 'circuit') {
+    if (this.multiplayerActive) {
+      const localSlotIdx =
+        this.multiplayerLocalPlayerId !== null
+          ? Math.max(0, this.multiplayerGridOrder.indexOf(this.multiplayerLocalPlayerId))
+          : 0;
+      const slot = this.getGridSlotPlacement(localSlotIdx, len);
+      this.playerS = slot.s;
+      this.playerPrevS = slot.s;
+      this.playerLateral = slot.lateral;
+      this.totalProgress = -slot.offset;
+    } else if (this.mode === 'circuit') {
       // Starting grid behind start/finish line — player starts P6 for thrilling overtakes!
       this.playerS = (len - 46 + len) % len;
       this.playerPrevS = this.playerS;
@@ -1000,7 +1389,9 @@ export class ApexGameEngine {
     for (const r of this.rivals) {
       this.applyCarTransform(r.rig, r.s, r.lateral, 0, 0, 0, 0, false);
     }
-    this.attachFerrariToOpponents();
+    if (!this.multiplayerActive) {
+      this.attachFerrariToOpponents();
+    }
     this.setStartLights(0);
   }
 
@@ -1500,6 +1891,13 @@ export class ApexGameEngine {
   }
 
   private computeStanding(): number {
+    if (this.multiplayerActive) {
+      let rank = 1;
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.totalProgress > this.totalProgress) rank++;
+      }
+      return rank;
+    }
     if (this.mode !== 'circuit') return 1;
     let rank = 1;
     for (const r of this.rivals) {
@@ -1512,6 +1910,12 @@ export class ApexGameEngine {
     this.phase = 'finished';
     this.audio.pauseLoops();
     this.audio.setAmbientContext('paused');
+    if (this.multiplayerActive) {
+      this.emitLocalTelemetry();
+      this.callbacks.onMultiplayerFinish?.(this.raceTimeMs);
+      this.emitHud();
+      return;
+    }
     const pos = this.computeStanding();
     const baseCredits =
       this.mode === 'circuit'
@@ -1775,6 +2179,12 @@ export class ApexGameEngine {
         this.liveGear = this.manualGear;
         this.liveRpmRatio = this.input.throttle ? 0.62 : 0.14;
       }
+      this.stepRemotePlayers(dt);
+      this.mpTelemetryAccum += dt;
+      if (this.multiplayerActive && this.mpTelemetryAccum >= 0.055) {
+        this.mpTelemetryAccum = 0;
+        this.emitLocalTelemetry();
+      }
       return;
     }
 
@@ -1993,7 +2403,11 @@ export class ApexGameEngine {
         const lapMs = this.raceTimeMs - this.lapStartMs;
         this.lapStartMs = this.raceTimeMs;
         if (this.bestLapMs === null || lapMs < this.bestLapMs) this.bestLapMs = lapMs;
-        const targetLaps = this.activeCareerLevel ? this.activeCareerLevel.laps : this.getTrackSpec().laps;
+        const targetLaps = this.multiplayerActive && this.multiplayerLapsOverride !== null
+          ? this.multiplayerLapsOverride
+          : this.activeCareerLevel
+            ? this.activeCareerLevel.laps
+            : this.getTrackSpec().laps;
         if (this.lap >= targetLaps) {
           this.finishRace(false);
           return;
@@ -2173,6 +2587,38 @@ export class ApexGameEngine {
         this.playerNitro = this.nitroFuel / 100;
         this.audio.playNearMiss();
         this.triggerCallout('+50 NEAR MISS');
+      }
+    }
+
+    // Update remote multiplayer players smoothly (interpolated positions & gentle contact bumps)
+    if (this.multiplayerActive) {
+      this.stepRemotePlayers(dt);
+      for (const rp of this.remotePlayers.values()) {
+        if (rp.nearMissCooldown > 0) rp.nearMissCooldown -= dt;
+        let dsGap = rp.s - this.playerS;
+        if (dsGap > len / 2) dsGap -= len;
+        if (dsGap < -len / 2) dsGap += len;
+        const latGap = Math.abs(rp.lateral - this.playerLateral);
+        if (rp.hasTelemetry && Math.abs(dsGap) < 4.4 && latGap < 2.1 && this.hitCooldown <= 0) {
+          const pushDir = this.playerLateral >= rp.lateral ? 1 : -1;
+          this.playerLateral += pushDir * 0.6;
+          this.playerLateralVel = pushDir * 4.0;
+          this.playerSpeedKmh = Math.max(85, this.playerSpeedKmh * 0.94);
+          this.shakeIntensity = 0.28;
+          this.audio.playImpact(true, THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0.25, 0.85));
+          this.hitCooldown = 0.45;
+          _tmpVecA.copy(this.playerRig.root.position);
+          _tmpVecA.y += 0.6;
+          for (let k = 0; k < 6; k++) {
+            _tmpVecB.set((Math.random() - 0.5) * 9, 2 + Math.random() * 5, (Math.random() - 0.5) * 9);
+            this.spawnParticle(_tmpVecA, _tmpVecB, 0.22, 0.28, 'spark');
+          }
+        }
+      }
+      this.mpTelemetryAccum += dt;
+      if (this.mpTelemetryAccum >= 0.055) {
+        this.mpTelemetryAccum = 0;
+        this.emitLocalTelemetry();
       }
     }
 
@@ -2372,9 +2818,15 @@ export class ApexGameEngine {
     };
 
     const minimapDots: MinimapDot[] = [];
-    for (const r of this.rivals) {
-      if (!r.isTraffic) {
-        minimapDots.push(dotAtS(r.s, false, r.color));
+    if (this.multiplayerActive) {
+      for (const rp of this.remotePlayers.values()) {
+        minimapDots.push(dotAtS(rp.s, false, rp.paintHex));
+      }
+    } else {
+      for (const r of this.rivals) {
+        if (!r.isTraffic) {
+          minimapDots.push(dotAtS(r.s, false, r.color));
+        }
       }
     }
     minimapDots.push(dotAtS(this.playerS, true, '#ef4444'));
@@ -2404,9 +2856,18 @@ export class ApexGameEngine {
       nitroActive: this.playerNitroActive,
       drifting: this.playerDrifting,
       position: standing,
-      totalRacers: this.mode === 'circuit' ? this.rivals.length + 1 : 1,
+      totalRacers: this.multiplayerActive
+        ? this.remotePlayers.size + 1
+        : this.mode === 'circuit'
+          ? this.rivals.length + 1
+          : 1,
       lap: this.lap,
-      totalLaps: this.activeCareerLevel ? this.activeCareerLevel.laps : this.getTrackSpec().laps,
+      totalLaps:
+        this.multiplayerActive && this.multiplayerLapsOverride !== null
+          ? this.multiplayerLapsOverride
+          : this.activeCareerLevel
+            ? this.activeCareerLevel.laps
+            : this.getTrackSpec().laps,
       raceTimeMs: this.raceTimeMs,
       bestLapMs: this.bestLapMs,
       score: Math.round(this.score),
@@ -2501,6 +2962,7 @@ export class ApexGameEngine {
     this.audio.pauseLoops();
     this.orbitControls.dispose();
     this.clearRivals();
+    this.clearRemotePlayers();
     if (this.driverRig) {
       this.driverRig.dispose();
       this.driverRig = null;

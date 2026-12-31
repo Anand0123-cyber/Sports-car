@@ -7,11 +7,13 @@ import {
   CarId,
   CarUpgrades,
   ControlInput,
+  DRIVER_SPECS,
   DriverId,
   FinishSummary,
   GameMode,
   GarageCameraPreset,
   HudSnapshot,
+  PAINT_SWATCHES,
   SaveData,
   TrackId,
   UPGRADE_COSTS,
@@ -41,6 +43,21 @@ import { audioManager } from './utils/AudioManager.js';
 import { CustomTreePackInfo } from './game/foliage';
 import { CustomBuildingPackInfo } from './game/buildings';
 import { UnlockCodeResult, parseAndValidateUnlockCode } from './game/payments';
+import { MultiplayerLobbyModal } from './components/MultiplayerLobbyModal';
+import { MultiplayerResultsModal } from './components/MultiplayerResultsModal';
+import {
+  buildMultiplayerLeaderboard,
+  generateRoomCode,
+  getMultiplayerRewardCoins,
+  loadSavedPlayerName,
+  MultiplayerConnectionStatus,
+  MultiplayerPlayerPresence,
+  MultiplayerRole,
+  MultiplayerSession,
+  PlayerFinishPayload,
+  RaceStartPayload,
+  savePlayerName,
+} from './game/multiplayer';
 
 initMonetizationBridge();
 
@@ -77,6 +94,35 @@ export default function App() {
   const [showAdPreviewModal, setShowAdPreviewModal] = useState(false);
   const [rewardToast, setRewardToast] = useState<{ text: string; tone: 'reward' | 'error' } | null>(null);
   const rewardToastTimerRef = useRef<number | null>(null);
+
+  // Real-time online multiplayer state (Supabase Realtime Broadcast + Presence)
+  const mpSessionRef = useRef<MultiplayerSession | null>(null);
+  const mpSessionIdRef = useRef<string>(
+    `${saveRef.current.playerId}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+  );
+  const mpPlayersRef = useRef<MultiplayerPlayerPresence[]>([]);
+  const mpNameRef = useRef<string>(
+    loadSavedPlayerName(
+      DRIVER_SPECS.find((d) => d.id === saveRef.current.selectedDriver)?.name.split(' ')[0] ?? 'Racer'
+    )
+  );
+  const [mpLobbyOpen, setMpLobbyOpen] = useState(false);
+  const [mpResultsOpen, setMpResultsOpen] = useState(false);
+  const [mpActive, setMpActive] = useState(false);
+  const [mpRole, setMpRole] = useState<MultiplayerRole | null>(null);
+  const [mpRoomCode, setMpRoomCode] = useState('');
+  const [mpStatus, setMpStatus] = useState<MultiplayerConnectionStatus>('idle');
+  const [mpStatusMessage, setMpStatusMessage] = useState('');
+  const [mpPlayers, setMpPlayers] = useState<MultiplayerPlayerPresence[]>([]);
+  const [mpTrackId, setMpTrackId] = useState<TrackId>(saveRef.current.selectedTrack);
+  const [mpLaps, setMpLaps] = useState<number>(3);
+  const [mpPlayerName, setMpPlayerName] = useState<string>(mpNameRef.current);
+  const [mpFinishRecords, setMpFinishRecords] = useState<Record<string, PlayerFinishPayload>>({});
+  const mpFinishRecordsRef = useRef<Record<string, PlayerFinishPayload>>({});
+  const [mpLocalRewardCoins, setMpLocalRewardCoins] = useState(0);
+  mpPlayersRef.current = mpPlayers;
+  mpNameRef.current = mpPlayerName;
+  mpFinishRecordsRef.current = mpFinishRecords;
 
   // Preload Google AdMob normal & rewarded ads on launch (safe no-op in browsers)
   useEffect(() => {
@@ -208,6 +254,67 @@ export default function App() {
           onContextLost: () => setContextLost(true),
           onContextRestored: () => setContextLost(false),
           onModelStatus: (status) => setModelStatus(status),
+          onLocalTelemetry: (telemetry) => {
+            const session = mpSessionRef.current;
+            if (!session) return;
+            const current = saveRef.current;
+            const paint =
+              PAINT_SWATCHES.find((p) => p.id === current.selectedPaint) ?? PAINT_SWATCHES[0];
+            session.broadcastTelemetry({
+              playerId: mpSessionIdRef.current,
+              name: mpNameRef.current || 'Racer',
+              carId: current.selectedCar,
+              paintHex: paint.hex,
+              ...telemetry,
+              ts: Date.now(),
+            });
+          },
+          onMultiplayerFinish: (raceTimeMs) => {
+            const current = saveRef.current;
+            const carSpec =
+              CAR_SPECS.find((c) => c.id === current.selectedCar) ?? CAR_SPECS[0];
+            const driverSpec =
+              DRIVER_SPECS.find((d) => d.id === current.selectedDriver) ?? DRIVER_SPECS[0];
+            const paint =
+              PAINT_SWATCHES.find((p) => p.id === current.selectedPaint) ?? PAINT_SWATCHES[0];
+            const finishPayload: PlayerFinishPayload = {
+              playerId: mpSessionIdRef.current,
+              name: mpNameRef.current || 'Racer',
+              carId: current.selectedCar,
+              carName: carSpec.name,
+              driverName: driverSpec.name,
+              paintHex: paint.hex,
+              raceTimeMs,
+              finishedAt: Date.now(),
+            };
+            mpSessionRef.current?.broadcastPlayerFinish(finishPayload);
+            const nextRecords = {
+              ...mpFinishRecordsRef.current,
+              [finishPayload.playerId]: finishPayload,
+            };
+            mpFinishRecordsRef.current = nextRecords;
+            setMpFinishRecords(nextRecords);
+
+            const board = buildMultiplayerLeaderboard(
+              mpPlayersRef.current,
+              nextRecords,
+              mpSessionIdRef.current
+            );
+            const localEntry = board.find((b) => b.isLocal);
+            const reward = getMultiplayerRewardCoins(localEntry?.rank ?? 1);
+            setMpLocalRewardCoins(reward);
+            audioManager.unlock();
+            audioManager.playCoin();
+            persistSave((s) => ({
+              ...s,
+              credits: s.credits + reward,
+              wins: localEntry?.rank === 1 ? s.wins + 1 : s.wins,
+            }));
+            setMpResultsOpen(true);
+            if (!current.adFree) {
+              void showInterstitialAd();
+            }
+          },
         },
         {
           trackId: initial.selectedTrack,
@@ -231,6 +338,8 @@ export default function App() {
     }
 
     return () => {
+      void mpSessionRef.current?.leave();
+      mpSessionRef.current = null;
       engineRef.current?.dispose();
       engineRef.current = null;
     };
@@ -612,9 +721,204 @@ export default function App() {
     setGarageOpen(false);
     setDriversOpen(false);
     setSettingsOpen(false);
+    setMpLobbyOpen(false);
     engineRef.current?.setGarageOpen(false);
     setCareerOpen(true);
   }, []);
+
+  const buildLocalPresence = useCallback((isHost: boolean): MultiplayerPlayerPresence => {
+    const current = saveRef.current;
+    const carSpec = CAR_SPECS.find((c) => c.id === current.selectedCar) ?? CAR_SPECS[0];
+    const driverSpec = DRIVER_SPECS.find((d) => d.id === current.selectedDriver) ?? DRIVER_SPECS[0];
+    const paint = PAINT_SWATCHES.find((p) => p.id === current.selectedPaint) ?? PAINT_SWATCHES[0];
+    const cleanedName = (mpNameRef.current || driverSpec.name.split(' ')[0]).trim().slice(0, 16) || 'Racer';
+    return {
+      playerId: mpSessionIdRef.current,
+      name: cleanedName,
+      carId: current.selectedCar,
+      carName: carSpec.name,
+      driverId: current.selectedDriver,
+      driverName: driverSpec.name,
+      paintId: current.selectedPaint,
+      paintHex: paint.hex,
+      isHost,
+      joinedAt: Date.now(),
+    };
+  }, []);
+
+  const handleLeaveMultiplayerRoom = useCallback(async () => {
+    const prev = mpSessionRef.current;
+    mpSessionRef.current = null;
+    if (prev) {
+      await prev.leave();
+    }
+    setMpRole(null);
+    setMpRoomCode('');
+    setMpPlayers([]);
+    setMpStatus('idle');
+    setMpStatusMessage('');
+    setMpActive(false);
+    setMpResultsOpen(false);
+    setMpFinishRecords({});
+    setMpLocalRewardCoins(0);
+    engineRef.current?.exitMultiplayerMode();
+  }, []);
+
+  const startSynchronizedRace = useCallback((payload: RaceStartPayload) => {
+    setMpTrackId(payload.trackId);
+    setMpLaps(payload.laps);
+    setMpFinishRecords({});
+    setMpLocalRewardCoins(0);
+    setMpResultsOpen(false);
+    setMpLobbyOpen(false);
+    setStoreOpen(false);
+    setGarageOpen(false);
+    setDriversOpen(false);
+    setCareerOpen(false);
+    setSettingsOpen(false);
+    setFinishSummary(null);
+    setMpActive(true);
+    engineRef.current?.startMultiplayerRace({
+      trackId: payload.trackId,
+      laps: payload.laps,
+      players: payload.players.length > 0 ? payload.players : mpPlayersRef.current,
+      localPlayerId: mpSessionIdRef.current,
+      gridOrder: payload.gridOrder,
+    });
+  }, []);
+
+  const connectMultiplayerSession = useCallback(
+    (code: string, role: MultiplayerRole) => {
+      const prev = mpSessionRef.current;
+      if (prev) {
+        void prev.leave();
+        mpSessionRef.current = null;
+      }
+
+      const localPresence = buildLocalPresence(role === 'host');
+      setMpRole(role);
+      setMpRoomCode(code);
+      setMpPlayers([]);
+      setMpFinishRecords({});
+      setMpStatus('connecting');
+      setMpStatusMessage(`Connecting to ${code}...`);
+
+      const session = new MultiplayerSession(code, role, localPresence, {
+        onStatusChange: (status, message) => {
+          setMpStatus(status);
+          setMpStatusMessage(message ?? '');
+        },
+        onPlayersChange: (players) => {
+          setMpPlayers(players);
+          engineRef.current?.syncMultiplayerLobbyPlayers(players);
+        },
+        onPlayerLeave: (playerId) => {
+          engineRef.current?.removeRemotePlayer(playerId);
+        },
+        onRaceStart: (payload) => {
+          startSynchronizedRace(payload);
+        },
+        onTelemetry: (payload) => {
+          engineRef.current?.updateRemoteTelemetry(payload);
+        },
+        onPlayerFinish: (payload) => {
+          setMpFinishRecords((prevRecs) => ({ ...prevRecs, [payload.playerId]: payload }));
+        },
+        onReturnToLobby: () => {
+          setMpResultsOpen(false);
+          setMpActive(false);
+          engineRef.current?.exitMultiplayerMode();
+          setMpLobbyOpen(true);
+        },
+      });
+      mpSessionRef.current = session;
+      void session.connect();
+    },
+    [buildLocalPresence, startSynchronizedRace]
+  );
+
+  const handleOpenMultiplayer = useCallback(() => {
+    audioManager.unlock();
+    audioManager.playUiClick();
+    setStoreOpen(false);
+    setGarageOpen(false);
+    setDriversOpen(false);
+    setCareerOpen(false);
+    setSettingsOpen(false);
+    engineRef.current?.setGarageOpen(false);
+    setMpTrackId(saveRef.current.selectedTrack);
+    setMpLobbyOpen(true);
+  }, []);
+
+  const handleChangeMpPlayerName = useCallback((name: string) => {
+    const clipped = name.slice(0, 16);
+    setMpPlayerName(clipped);
+    mpNameRef.current = clipped;
+    savePlayerName(clipped);
+  }, []);
+
+  const handleCreateMultiplayerRoom = useCallback(() => {
+    const code = generateRoomCode();
+    connectMultiplayerSession(code, 'host');
+  }, [connectMultiplayerSession]);
+
+  const handleJoinMultiplayerRoom = useCallback(
+    (code: string) => {
+      connectMultiplayerSession(code, 'guest');
+    },
+    [connectMultiplayerSession]
+  );
+
+  const handleStartMultiplayerRace = useCallback(() => {
+    const session = mpSessionRef.current;
+    if (!session || mpRole !== 'host' || mpPlayersRef.current.length < 2) return;
+    const players = [...mpPlayersRef.current];
+    const gridOrder = players.map((p) => p.playerId);
+    const payload: RaceStartPayload = {
+      roomCode: session.roomCode,
+      trackId: mpTrackId,
+      laps: mpLaps,
+      startedAt: Date.now(),
+      hostId: mpSessionIdRef.current,
+      gridOrder,
+      players,
+    };
+    session.broadcastRaceStart(payload);
+    startSynchronizedRace(payload);
+  }, [mpLaps, mpRole, mpTrackId, startSynchronizedRace]);
+
+  const handleBackToMultiplayerLobby = useCallback(() => {
+    setMpResultsOpen(false);
+    setMpActive(false);
+    setMpFinishRecords({});
+    setMpLocalRewardCoins(0);
+    engineRef.current?.exitMultiplayerMode();
+    if (mpRole === 'host') {
+      mpSessionRef.current?.broadcastReturnToLobby();
+    }
+    setMpLobbyOpen(true);
+  }, [mpRole]);
+
+  const handleMultiplayerHome = useCallback(() => {
+    void handleLeaveMultiplayerRoom();
+  }, [handleLeaveMultiplayerRoom]);
+
+  // Keep room presence updated if the player changes car/driver/paint while in the lobby
+  useEffect(() => {
+    const session = mpSessionRef.current;
+    if (!session || mpActive || mpRole === null) return;
+    const carSpec = CAR_SPECS.find((c) => c.id === save.selectedCar) ?? CAR_SPECS[0];
+    const driverSpec = DRIVER_SPECS.find((d) => d.id === save.selectedDriver) ?? DRIVER_SPECS[0];
+    const paint = PAINT_SWATCHES.find((p) => p.id === save.selectedPaint) ?? PAINT_SWATCHES[0];
+    void session.updatePresence({
+      carId: save.selectedCar,
+      carName: carSpec.name,
+      driverId: save.selectedDriver,
+      driverName: driverSpec.name,
+      paintId: save.selectedPaint,
+      paintHex: paint.hex,
+    });
+  }, [mpActive, mpRole, save.selectedCar, save.selectedDriver, save.selectedPaint]);
 
   const handleSelectCareerLevel = useCallback(
     (levelId: number) => {
@@ -675,11 +979,15 @@ export default function App() {
 
   const handleReturnToMenu = useCallback(() => {
     setFinishSummary(null);
+    if (mpActive) {
+      void handleLeaveMultiplayerRoom();
+      return;
+    }
     engineRef.current?.returnToMenu();
     if (!saveRef.current.adFree) {
       void showInterstitialAd();
     }
-  }, []);
+  }, [handleLeaveMultiplayerRoom, mpActive]);
 
   const handlePauseToggle = useCallback(() => {
     if (!hud) return;
@@ -757,7 +1065,7 @@ export default function App() {
         </div>
       )}
 
-      {phase === 'menu' && !garageOpen && !driversOpen && !careerOpen && (
+      {phase === 'menu' && !garageOpen && !driversOpen && !careerOpen && !mpLobbyOpen && (
         <HomeFrontPage
           save={save}
           adBusy={adBusy}
@@ -766,11 +1074,34 @@ export default function App() {
           onOpenGarage={handleOpenGarage}
           onOpenDrivers={handleOpenDrivers}
           onOpenCareer={handleOpenCareer}
+          onOpenMultiplayer={handleOpenMultiplayer}
           onSelectDriver={handleSelectDriver}
           onClaimFreeReward={handleClaimFreeReward}
           onDriveNow={handlePlay}
           onOrbitShowroom={handleOrbitShowroom}
           onShowroomDragState={handleShowroomDragState}
+        />
+      )}
+
+      {phase === 'menu' && mpLobbyOpen && (
+        <MultiplayerLobbyModal
+          localPlayerId={mpSessionIdRef.current}
+          playerName={mpPlayerName}
+          onChangePlayerName={handleChangeMpPlayerName}
+          roomCode={mpRoomCode}
+          role={mpRole}
+          status={mpStatus}
+          statusMessage={mpStatusMessage}
+          players={mpPlayers}
+          selectedTrackId={mpTrackId}
+          onSelectTrack={setMpTrackId}
+          selectedLaps={mpLaps}
+          onSelectLaps={setMpLaps}
+          onCreateRoom={handleCreateMultiplayerRoom}
+          onJoinRoom={handleJoinMultiplayerRoom}
+          onLeaveRoom={() => void handleLeaveMultiplayerRoom()}
+          onStartRace={handleStartMultiplayerRace}
+          onClose={() => setMpLobbyOpen(false)}
         />
       )}
 
@@ -873,7 +1204,7 @@ export default function App() {
         />
       )}
 
-      {phase === 'finished' && finishSummary && (
+      {phase === 'finished' && !mpActive && finishSummary && (
         <FinishModal
           summary={finishSummary}
           adFree={save.adFree}
@@ -885,8 +1216,26 @@ export default function App() {
         />
       )}
 
+      {mpResultsOpen && mpActive && (
+        <MultiplayerResultsModal
+          roomCode={mpRoomCode}
+          standings={buildMultiplayerLeaderboard(
+            mpPlayers,
+            mpFinishRecords,
+            mpSessionIdRef.current
+          )}
+          localRewardCoins={mpLocalRewardCoins}
+          adFree={save.adFree}
+          adBusy={adBusy}
+          canReturnToLobby={Boolean(mpSessionRef.current && mpStatus === 'connected')}
+          onWatchAdCoins={handleClaimFreeReward}
+          onBackToLobby={handleBackToMultiplayerLobby}
+          onHome={handleMultiplayerHome}
+        />
+      )}
+
       {/* Persistent Google AdMob bottom banner across Main Menu, Gameplay, and Results */}
-      {!showLoading && !save.adFree && !garageOpen && !driversOpen && !careerOpen && !storeOpen && !settingsOpen && (
+      {!showLoading && !save.adFree && !garageOpen && !driversOpen && !careerOpen && !storeOpen && !settingsOpen && !mpLobbyOpen && (
         <AdSlot
           adFree={save.adFree}
           placement={

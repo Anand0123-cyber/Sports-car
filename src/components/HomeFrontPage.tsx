@@ -14,6 +14,7 @@ import {
   Settings,
   Trophy,
   UserRound,
+  Users,
   Video,
   Wrench,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ interface HomeFrontPageProps {
   onOpenGarage: () => void;
   onOpenDrivers: () => void;
   onOpenCareer: () => void;
+  onOpenMultiplayer: () => void;
   onSelectDriver: (driverId: DriverId) => void;
   onClaimFreeReward: () => void;
   onDriveNow: () => void;
@@ -48,6 +50,7 @@ export function HomeFrontPage({
   onOpenGarage,
   onOpenDrivers,
   onOpenCareer,
+  onOpenMultiplayer,
   onSelectDriver,
   onClaimFreeReward,
   onDriveNow,
@@ -451,31 +454,49 @@ export function HomeFrontPage({
               </button>
             </div>
 
-            {/* Active Level + DRIVE NOW CTA */}
-            <button
-              type="button"
-              onClick={onDriveNow}
-              className="group relative h-[64px] sm:h-[70px] overflow-hidden rounded-2xl border-2 border-yellow-300 bg-zinc-900 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-yellow-200 cursor-pointer"
-            >
-              <img
-                src={DRIVE_ART}
-                alt="Drive now street racing"
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
-              />
-              <div className="absolute inset-0 bg-gradient-to-r from-yellow-400/95 via-amber-400/90 to-amber-300/65" />
-              <div className="absolute inset-0 flex items-center justify-between px-4">
+            {/* Active Level + DRIVE NOW & PLAY WITH FRIENDS CTAs */}
+            <div className="grid grid-cols-12 gap-3">
+              <button
+                type="button"
+                onClick={onOpenMultiplayer}
+                className="group relative col-span-5 flex h-[64px] sm:h-[70px] items-center justify-between gap-2 overflow-hidden rounded-2xl border-2 border-cyan-300/90 bg-gradient-to-br from-[#0c2d48]/95 via-[#0e4a6f]/92 to-[#155e75]/92 px-3.5 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-cyan-200 cursor-pointer"
+              >
                 <div className="min-w-0">
-                  <div className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-900 truncate">
-                    Level {activeLevel.id}: {activeLevel.goalSummary}
+                  <div className="text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wider text-cyan-200 truncate">
+                    Online Live
                   </div>
-                  <span className="font-display italic text-xl sm:text-2xl font-extrabold tracking-wide text-zinc-950 uppercase leading-none">
-                    Drive Now
+                  <span className="font-display italic text-sm sm:text-base font-extrabold tracking-wide text-white uppercase leading-none block truncate">
+                    Play with Friends
                   </span>
                 </div>
-                <ChevronsRight className="h-7 w-7 text-zinc-950 transition-transform group-hover:translate-x-1 shrink-0" />
-              </div>
-            </button>
+                <Users className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-200 shrink-0 transition-transform group-hover:scale-110" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onDriveNow}
+                className="group relative col-span-7 h-[64px] sm:h-[70px] overflow-hidden rounded-2xl border-2 border-yellow-300 bg-zinc-900 text-left transition-transform duration-200 hover:-translate-y-0.5 hover:border-yellow-200 cursor-pointer"
+              >
+                <img
+                  src={DRIVE_ART}
+                  alt="Drive now street racing"
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-yellow-400/95 via-amber-400/90 to-amber-300/65" />
+                <div className="absolute inset-0 flex items-center justify-between px-4">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-extrabold uppercase tracking-widest text-zinc-900 truncate">
+                      Level {activeLevel.id}: {activeLevel.goalSummary}
+                    </div>
+                    <span className="font-display italic text-xl sm:text-2xl font-extrabold tracking-wide text-zinc-950 uppercase leading-none">
+                      Drive Now
+                    </span>
+                  </div>
+                  <ChevronsRight className="h-7 w-7 text-zinc-950 transition-transform group-hover:translate-x-1 shrink-0" />
+                </div>
+              </button>
+            </div>
           </div>
         </div>
       </div>
