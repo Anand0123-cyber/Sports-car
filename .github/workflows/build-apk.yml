@@ -127,9 +127,29 @@ jobs:
                   flags=re.DOTALL,
               )
 
+              # Ensure cleartext/HTTPS networking works smoothly on Android WebView
+              def patch_application(match):
+                  tag = match.group(0)
+                  if "android:usesCleartextTraffic" in tag:
+                      return re.sub(
+                          r'android:usesCleartextTraffic="[^"]*"',
+                          'android:usesCleartextTraffic="true"',
+                          tag,
+                      )
+                  return tag[:-1] + ' android:usesCleartextTraffic="true">'
+
+              m_text = re.sub(
+                  r'<application\b[^>]*>',
+                  patch_application,
+                  m_text,
+                  count=1,
+                  flags=re.DOTALL,
+              )
+
               # Ensure required permissions for networking & live multiplayer voice chat
               for perm in [
                   "android.permission.INTERNET",
+                  "android.permission.ACCESS_NETWORK_STATE",
                   "android.permission.RECORD_AUDIO",
                   "android.permission.MODIFY_AUDIO_SETTINGS",
               ]:
@@ -322,6 +342,7 @@ jobs:
 
       - name: Build, sign (v1/v2/v3), and verify release APK
         run: |
+          rm -f *.apk android/app/build/outputs/apk/release/*.apk
           cd android
           chmod +x gradlew
           ./gradlew clean assembleRelease
@@ -364,12 +385,15 @@ jobs:
           ls -lh "$OUTPUT_APK"
           echo "Verified signed APK created at android/$OUTPUT_APK"
 
-      - name: Cleanup old releases and workflow artifacts
+      - name: Cleanup old releases, tags, and workflow artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          echo "Deleting previous GitHub Releases..."
+          echo "Deleting existing release and tag: ${RELEASE_TAG}..."
+          gh release delete "$RELEASE_TAG" --repo "$REPO" --yes --cleanup-tag || true
+
+          echo "Deleting any other previous GitHub Releases..."
           mapfile -t OLD_TAGS < <(gh release list --repo "$REPO" --limit 1000 --json tagName --jq '.[].tagName' || true)
           for tag in "${OLD_TAGS[@]}"; do
             if [ -n "$tag" ]; then
@@ -388,18 +412,15 @@ jobs:
           done
 
       - name: Publish latest APK to GitHub Releases
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
-          COMMIT_SHA: ${{ github.sha }}
-        run: |
-          SHORT_SHA="${COMMIT_SHA:0:7}"
-          gh release create "$RELEASE_TAG" \
-            "android/app/build/outputs/apk/release/${OUTPUT_APK_NAME}" \
-            --repo "$REPO" \
-            --title "Apex Run Latest Release APK" \
-            --notes "Automated signed Android release APK (v1/v2/v3 verified) for Apex Run built from commit ${SHORT_SHA}. If an older Apex Run APK is installed and signed with a different key, uninstall the previous version first before installing." \
-            --latest
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: Apex Run Latest Release APK
+          body: |
+            Automated signed Android release APK (v1/v2/v3 verified) for Apex Run.
+            If an older Apex Run APK is already installed and signed with a different key, uninstall the previous version first before installing.
+          files: android/app/build/outputs/apk/release/ApexRun-release.apk
+          make_latest: "true"
 
       - name: Upload ApexRun-release.apk artifact
         uses: actions/upload-artifact@v4
