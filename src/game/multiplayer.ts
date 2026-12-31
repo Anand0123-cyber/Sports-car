@@ -66,6 +66,7 @@ export interface PlayerTelemetryPayload {
   steer: number;
   speedKmh: number;
   boost: boolean;
+  braking?: boolean;
   lap: number;
   s: number;
   lateral: number;

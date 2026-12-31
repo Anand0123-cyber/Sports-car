@@ -96,8 +96,12 @@ export function getDriverSpec(id: DriverId): DriverSpec {
   return DRIVER_SPECS.find((d) => d.id === id) ?? DRIVER_SPECS[0];
 }
 
+function isMichelleDriver(id: DriverId): boolean {
+  return id === 'street_driver' || id === 'street_phantom' || id === 'track_champion';
+}
+
 function getDriverUrls(id: DriverId): readonly string[] {
-  if (id === 'street_driver') return DRIVER_MODEL_URLS.michelle;
+  if (isMichelleDriver(id)) return DRIVER_MODEL_URLS.michelle;
   return DRIVER_MODEL_URLS.soldier;
 }
 
@@ -394,7 +398,7 @@ export async function loadDriverRigAsync(
   animTarget.name = `skinned_driver_model_${driverId}`;
   // Michelle.glb faces +Z by default in Three.js, Soldier.glb faces -Z by default.
   // Rotate Michelle 180° inside modelRoot so every driver shares uniform -Z forward!
-  if (driverId === 'street_driver') {
+  if (isMichelleDriver(driverId)) {
     animTarget.rotation.y = Math.PI;
   }
   modelRoot.add(animTarget);

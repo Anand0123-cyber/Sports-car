@@ -103,13 +103,94 @@ body,
   animation: loadingSheen 2.4s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
 }
 
+/* Subtle carbon-weave surface texture for AAA multiplayer glass panels */
+.mp-carbon-bg {
+  background-image:
+    radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(155deg, rgba(15, 23, 42, 0.94) 0%, rgba(8, 12, 22, 0.96) 55%, rgba(10, 18, 30, 0.95) 100%);
+  background-size: 10px 10px, 100% 100%;
+}
+
+@keyframes mpWaveOpacity {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes mpSpeakingRing {
+  0% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
+@keyframes mpOnlinePulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes mpToastIn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.95);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  84% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.97);
+  }
+}
+
+.animate-mp-wave {
+  transform-origin: center;
+  animation: mpWaveOpacity 0.75s ease-in-out infinite;
+}
+
+.animate-mp-ring {
+  animation: mpSpeakingRing 1.15s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-mp-online {
+  animation: mpOnlinePulse 1.8s ease-in-out infinite;
+}
+
+.animate-mp-toast {
+  animation: mpToastIn 1.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-callout {
     animation: none;
     opacity: 1;
   }
   .animate-loading-kenburns,
-  .animate-loading-sheen {
+  .animate-loading-sheen,
+  .animate-mp-wave,
+  .animate-mp-ring,
+  .animate-mp-online,
+  .animate-mp-toast {
     animation: none;
   }
 }

@@ -66,6 +66,7 @@ export class VoiceChatManager {
   private remoteSpeaking: Record<string, boolean> = {};
   private remoteLastLoudAt = new Map<string, number>();
   private remoteMicOn: Record<string, boolean> = {};
+  private outputVolume = 1.0;
   private destroyed = false;
 
   constructor(
@@ -251,6 +252,7 @@ export class VoiceChatManager {
     audioEl.autoplay = true;
     audioEl.setAttribute('playsinline', 'true');
     audioEl.muted = Boolean(this.mutedPeers[peerId]);
+    audioEl.volume = this.outputVolume;
     audioEl.style.display = 'none';
     document.body.appendChild(audioEl);
 
@@ -624,6 +626,18 @@ export class VoiceChatManager {
       this.remoteSpeaking[peerId] = false;
     }
     this.emitState();
+  }
+
+  public setOutputVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+    this.outputVolume = clamped;
+    for (const entry of this.peers.values()) {
+      try {
+        entry.audioEl.volume = clamped;
+      } catch {
+        // Ignore volume assignment issues on restricted WebViews
+      }
+    }
   }
 
   public clearError(): void {

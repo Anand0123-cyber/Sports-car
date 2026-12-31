@@ -23,6 +23,7 @@ import { GarageModal } from './components/GarageModal';
 import { DriverSelectModal } from './components/DriverSelectModal';
 import { StoreModal, StoreOffer, StoreTab } from './components/StoreModal';
 import { SettingsModal } from './components/SettingsModal';
+import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { Hud } from './components/Hud';
 import { FinishModal } from './components/FinishModal';
 import { LoadingScreen } from './components/LoadingScreen';
@@ -77,6 +78,7 @@ export default function App() {
   const [driversOpen, setDriversOpen] = useState(false);
   const [careerOpen, setCareerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [audioMixerOpen, setAudioMixerOpen] = useState(false);
   const [customTreePack, setCustomTreePack] = useState<CustomTreePackInfo | null>(null);
   const [customBuildingPack, setCustomBuildingPack] = useState<CustomBuildingPackInfo | null>(null);
   const [rewardToast, setRewardToast] = useState<{ text: string; tone: 'reward' | 'error' } | null>(null);
@@ -124,6 +126,8 @@ export default function App() {
       const vm = new VoiceChatManager(mpSessionIdRef.current, session, (nextState) => {
         setVoiceState(nextState);
       });
+      const current = saveRef.current;
+      vm.setOutputVolume(current.muted || current.uiVoiceMuted ? 0 : current.volume * current.uiVoiceVolume);
       voiceManagerRef.current = vm;
       if (mpPlayersRef.current.length > 0) {
         vm.syncPeers(mpPlayersRef.current.map((p) => p.playerId));
@@ -132,6 +136,26 @@ export default function App() {
     },
     [stopVoiceChat]
   );
+
+  // Sync WebRTC remote voice playback level with Master & UI/Voice mixer settings
+  useEffect(() => {
+    const effectiveVoiceVol = save.muted || save.uiVoiceMuted ? 0 : save.volume * save.uiVoiceVolume;
+    voiceManagerRef.current?.setOutputVolume(effectiveVoiceVol);
+  }, [save.muted, save.uiVoiceMuted, save.uiVoiceVolume, save.volume]);
+
+  // Automatically duck engine/car SFX (~30%) when any remote friend speaks over WebRTC
+  const anyRemoteSpeaking = Object.entries(voiceState.remoteSpeaking).some(
+    ([peerId, speaking]) =>
+      speaking && peerId !== mpSessionIdRef.current && !voiceState.mutedPeers[peerId]
+  );
+  useEffect(() => {
+    audioManager.setVoiceDucking(mpActive && anyRemoteSpeaking);
+    return () => {
+      if (!anyRemoteSpeaking) {
+        audioManager.setVoiceDucking(false);
+      }
+    };
+  }, [anyRemoteSpeaking, mpActive]);
 
   useEffect(() => {
     return () => {
@@ -327,6 +351,10 @@ export default function App() {
           mode: initial.selectedMode,
           muted: initial.muted,
           volume: initial.volume,
+          engineVolume: initial.engineVolume,
+          engineMuted: initial.engineMuted,
+          uiVoiceVolume: initial.uiVoiceVolume,
+          uiVoiceMuted: initial.uiVoiceMuted,
           driverId: initial.selectedDriver,
           customization: initial.customization,
           upgrades: initial.upgrades,
@@ -419,6 +447,48 @@ export default function App() {
     },
     [persistSave]
   );
+
+  const handleChangeEngineVolume = useCallback(
+    (engineVolume: number) => {
+      audioManager.unlock();
+      engineRef.current?.setEngineVolume(engineVolume);
+      persistSave((s) => ({ ...s, engineVolume, engineMuted: engineVolume <= 0 }));
+    },
+    [persistSave]
+  );
+
+  const handleToggleEngineMute = useCallback(() => {
+    audioManager.unlock();
+    persistSave((s) => {
+      const next = !s.engineMuted;
+      engineRef.current?.setEngineMuted(next);
+      return { ...s, engineMuted: next };
+    });
+  }, [persistSave]);
+
+  const handleChangeUiVoiceVolume = useCallback(
+    (uiVoiceVolume: number) => {
+      audioManager.unlock();
+      engineRef.current?.setUiVoiceVolume(uiVoiceVolume);
+      persistSave((s) => ({ ...s, uiVoiceVolume, uiVoiceMuted: uiVoiceVolume <= 0 }));
+    },
+    [persistSave]
+  );
+
+  const handleToggleUiVoiceMute = useCallback(() => {
+    audioManager.unlock();
+    persistSave((s) => {
+      const next = !s.uiVoiceMuted;
+      engineRef.current?.setUiVoiceMuted(next);
+      return { ...s, uiVoiceMuted: next };
+    });
+  }, [persistSave]);
+
+  const handleOpenAudioMixer = useCallback(() => {
+    audioManager.unlock();
+    audioManager.playUiWhoosh();
+    setAudioMixerOpen(true);
+  }, []);
 
   const handleImportTreeGlb = useCallback(async (file: File): Promise<CustomTreePackInfo> => {
     const engine = engineRef.current;
@@ -809,7 +879,7 @@ export default function App() {
 
   const handleOpenMultiplayer = useCallback(() => {
     audioManager.unlock();
-    audioManager.playUiClick();
+    audioManager.playUiWhoosh();
     setStoreOpen(false);
     setGarageOpen(false);
     setDriversOpen(false);
@@ -877,10 +947,14 @@ export default function App() {
   }, [attachVoiceChatToSession, mpRole]);
 
   const handleToggleMic = useCallback(() => {
+    audioManager.unlock();
+    audioManager.playMicToggle(!voiceState.micOn);
     void voiceManagerRef.current?.toggleMic();
-  }, []);
+  }, [voiceState.micOn]);
 
   const handleTogglePeerMute = useCallback((peerId: string) => {
+    audioManager.unlock();
+    audioManager.playUiClick();
     voiceManagerRef.current?.togglePeerMute(peerId);
   }, []);
 
@@ -1057,6 +1131,7 @@ export default function App() {
         <HomeFrontPage
           save={save}
           onOpenSettings={handleOpenSettings}
+          onOpenAudioMixer={handleOpenAudioMixer}
           onOpenStore={handleOpenStore}
           onOpenGarage={handleOpenGarage}
           onOpenDrivers={handleOpenDrivers}
@@ -1169,9 +1244,29 @@ export default function App() {
           onResetBuildings={handleResetBuildings}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
+          onOpenAudioMixer={handleOpenAudioMixer}
           onUpdatePlayerName={handleChangeMpPlayerName}
           onResetProgress={handleResetProgress}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {audioMixerOpen && (
+        <AudioSettingsModal
+          masterVolume={save.volume}
+          masterMuted={save.muted}
+          engineVolume={save.engineVolume}
+          engineMuted={save.engineMuted}
+          uiVoiceVolume={save.uiVoiceVolume}
+          uiVoiceMuted={save.uiVoiceMuted}
+          voiceDuckingActive={mpActive && anyRemoteSpeaking}
+          onChangeMasterVolume={handleChangeVolume}
+          onToggleMasterMute={handleToggleMute}
+          onChangeEngineVolume={handleChangeEngineVolume}
+          onToggleEngineMute={handleToggleEngineMute}
+          onChangeUiVoiceVolume={handleChangeUiVoiceVolume}
+          onToggleUiVoiceMute={handleToggleUiVoiceMute}
+          onClose={() => setAudioMixerOpen(false)}
         />
       )}
 
@@ -1181,6 +1276,7 @@ export default function App() {
           coins={save.credits}
           isTouch={isTouch}
           isMultiplayer={mpActive}
+          mpRoomCode={mpRoomCode}
           voiceState={voiceState}
           activeSpeakers={mpPlayers
             .filter((p) =>
@@ -1190,6 +1286,7 @@ export default function App() {
             )
             .map((p) => p.name)}
           onToggleMic={handleToggleMic}
+          onOpenAudioMixer={handleOpenAudioMixer}
           onPauseToggle={handlePauseToggle}
           onCycleCamera={handleCycleCamera}
           onToggleMute={handleToggleMute}

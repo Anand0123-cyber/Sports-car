@@ -3,6 +3,7 @@ import { Building2, Loader2, RotateCcw, Trees, Upload, UserRound, Volume2, Volum
 import { SaveData } from '../game/types';
 import { CustomTreePackInfo } from '../game/foliage';
 import { CustomBuildingPackInfo } from '../game/buildings';
+import { AudioMixerIcon } from './icons/AudioIcons';
 
 interface SettingsModalProps {
   save: SaveData;
@@ -14,6 +15,7 @@ interface SettingsModalProps {
   onResetBuildings: () => void;
   onToggleMute: () => void;
   onChangeVolume: (volume: number) => void;
+  onOpenAudioMixer?: () => void;
   onUpdatePlayerName: (name: string) => void;
   onResetProgress: () => void;
   onClose: () => void;
@@ -29,6 +31,7 @@ export function SettingsModal({
   onResetBuildings,
   onToggleMute,
   onChangeVolume,
+  onOpenAudioMixer,
   onUpdatePlayerName,
   onResetProgress,
   onClose,
@@ -148,6 +151,16 @@ export function SettingsModal({
                 {save.muted ? '0%' : `${Math.round(save.volume * 100)}%`}
               </span>
             </div>
+            {onOpenAudioMixer && (
+              <button
+                type="button"
+                onClick={onOpenAudioMixer}
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-3 py-2 text-xs font-bold uppercase tracking-wider text-cyan-200 transition-all hover:bg-cyan-500/22 active:scale-95 cursor-pointer"
+              >
+                <AudioMixerIcon className="h-4 w-4" />
+                Open Audio Mixer
+              </button>
+            )}
           </div>
 
           {/* Optional Runtime Custom Tree & Building .GLB Pack Importers */}

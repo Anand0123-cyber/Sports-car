@@ -15,8 +15,8 @@ export interface CareerLevelSpec {
   minPeakSpeedKmh?: number;
   timeLimitSec?: number;
   maxCollisions?: number; // e.g. 2 = fewer than 3, 0 = zero collisions
-  hyperSpeedTargetSec?: number; // seconds at >= 350 km/h
-  // Progressive AI tuning (matched to 340–350 KM/H normal hypercar range)
+  hyperSpeedTargetSec?: number; // seconds at >= 220 km/h (Nitro)
+  // Progressive AI tuning (matched to 50–150 normal driving range)
   aiBaseSpeed: number;
   aiMinSpeed: number;
   aiMaxSpeed: number;
@@ -57,9 +57,9 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     laps: 2,
     rewardCoins: 200,
     maxPosition: 4,
-    aiBaseSpeed: 232,
-    aiMinSpeed: 192,
-    aiMaxSpeed: 262,
+    aiBaseSpeed: 98,
+    aiMinSpeed: 76,
+    aiMaxSpeed: 114,
   },
   {
     id: 2,
@@ -71,23 +71,23 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     rewardCoins: 250,
     maxPosition: 1,
     nitroUsesRequired: 3,
-    aiBaseSpeed: 258,
-    aiMinSpeed: 212,
-    aiMaxSpeed: 294,
+    aiBaseSpeed: 108,
+    aiMinSpeed: 84,
+    aiMaxSpeed: 124,
   },
   {
     id: 3,
     title: 'Speed Demon',
-    goalSummary: 'Hit 480+ KM/H & Top 3',
+    goalSummary: 'Hit 260+ KM/H & Top 3',
     difficultyLabel: 'Medium',
     trackId: 'alpine',
     laps: 2,
     rewardCoins: 300,
     maxPosition: 3,
-    minPeakSpeedKmh: 480,
-    aiBaseSpeed: 274,
-    aiMinSpeed: 222,
-    aiMaxSpeed: 308,
+    minPeakSpeedKmh: 260,
+    aiBaseSpeed: 116,
+    aiMinSpeed: 90,
+    aiMaxSpeed: 132,
   },
   {
     id: 4,
@@ -98,9 +98,9 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     laps: 2,
     rewardCoins: 350,
     timeLimitSec: 75,
-    aiBaseSpeed: 280,
-    aiMinSpeed: 228,
-    aiMaxSpeed: 314,
+    aiBaseSpeed: 118,
+    aiMinSpeed: 92,
+    aiMaxSpeed: 134,
   },
   {
     id: 5,
@@ -112,9 +112,9 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     rewardCoins: 400,
     maxPosition: 3,
     maxCollisions: 2,
-    aiBaseSpeed: 286,
-    aiMinSpeed: 234,
-    aiMaxSpeed: 320,
+    aiBaseSpeed: 122,
+    aiMinSpeed: 96,
+    aiMaxSpeed: 138,
   },
   {
     id: 6,
@@ -125,23 +125,23 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     laps: 3,
     rewardCoins: 450,
     maxPosition: 2,
-    aiBaseSpeed: 302,
-    aiMinSpeed: 248,
-    aiMaxSpeed: 334,
+    aiBaseSpeed: 128,
+    aiMinSpeed: 102,
+    aiMaxSpeed: 142,
   },
   {
     id: 7,
     title: 'Hyper-Speed Blitz',
-    goalSummary: '8s at 350+ KM/H & Top 3',
+    goalSummary: '8s at 220+ KM/H & Top 3',
     difficultyLabel: 'Hard',
     trackId: 'alpine',
     laps: 3,
     rewardCoins: 500,
     maxPosition: 3,
     hyperSpeedTargetSec: 8,
-    aiBaseSpeed: 308,
-    aiMinSpeed: 254,
-    aiMaxSpeed: 338,
+    aiBaseSpeed: 130,
+    aiMinSpeed: 104,
+    aiMaxSpeed: 144,
   },
   {
     id: 8,
@@ -152,9 +152,9 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     laps: 3,
     rewardCoins: 600,
     timeLimitSec: 105,
-    aiBaseSpeed: 318,
-    aiMinSpeed: 262,
-    aiMaxSpeed: 344,
+    aiBaseSpeed: 134,
+    aiMinSpeed: 108,
+    aiMaxSpeed: 146,
     aiAggressive: true,
   },
   {
@@ -167,9 +167,9 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     rewardCoins: 750,
     maxPosition: 1,
     maxCollisions: 0,
-    aiBaseSpeed: 326,
-    aiMinSpeed: 270,
-    aiMaxSpeed: 350,
+    aiBaseSpeed: 138,
+    aiMinSpeed: 112,
+    aiMaxSpeed: 148,
     aiAggressive: true,
   },
   {
@@ -182,9 +182,9 @@ export const CAREER_LEVELS: CareerLevelSpec[] = [
     rewardCoins: 1000,
     maxPosition: 1,
     awardsTrophy: true,
-    aiBaseSpeed: 336,
-    aiMinSpeed: 280,
-    aiMaxSpeed: 356,
+    aiBaseSpeed: 142,
+    aiMinSpeed: 116,
+    aiMaxSpeed: 150,
     aiAggressive: true,
   },
 ];
@@ -237,7 +237,7 @@ export function evaluateCareerObjective(
   if (level.hyperSpeedTargetSec !== undefined && metrics.hyperSpeedSec < level.hyperSpeedTargetSec) {
     return {
       passed: false,
-      reason: `Held 350+ KM/H for ${metrics.hyperSpeedSec.toFixed(1)}s — need ${level.hyperSpeedTargetSec}s.`,
+      reason: `Held 220+ KM/H for ${metrics.hyperSpeedSec.toFixed(1)}s — need ${level.hyperSpeedTargetSec}s.`,
     };
   }
   return { passed: true, reason: null };
@@ -312,7 +312,7 @@ export function buildCareerHudState(
     const posDone = level.maxPosition ? live.position <= level.maxPosition : true;
     return {
       title: `LVL ${level.id} · ${level.title}`,
-      goalLabel: `Goal: 350+ KM/H for ${level.hyperSpeedTargetSec}s`,
+      goalLabel: `Goal: 220+ KM/H for ${level.hyperSpeedTargetSec}s`,
       progress: `${Math.min(level.hyperSpeedTargetSec, live.hyperSpeedSec).toFixed(1)}/${level.hyperSpeedTargetSec}s · P${live.position}`,
       status: speedDone && posDone ? 'done' : 'active',
       timeLeftSec: null,

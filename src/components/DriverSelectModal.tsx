@@ -1,6 +1,7 @@
 import { Check, ChevronsRight, UserRound, X } from 'lucide-react';
 import { DRIVER_SPECS, DriverId } from '../game/types';
 import { DriverPreviewCanvas } from './DriverPreviewCanvas';
+import { DriverHelmetAvatar } from './icons/HomeIcons';
 
 interface DriverSelectModalProps {
   selectedDriver: DriverId;
@@ -53,7 +54,7 @@ export function DriverSelectModal({
 
           {/* Driver Roster Cards & Stats */}
           <div className="md:col-span-6 flex flex-col justify-between gap-3">
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[240px] overflow-y-auto pr-0.5">
               {DRIVER_SPECS.map((d) => {
                 const active = d.id === selectedDriver;
                 return (
@@ -61,29 +62,33 @@ export function DriverSelectModal({
                     key={d.id}
                     type="button"
                     onClick={() => onSelectDriver(d.id)}
-                    className={`w-full rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                    className={`w-full rounded-xl border p-2.5 text-left transition-colors active:scale-95 cursor-pointer ${
                       active
                         ? 'border-sky-400 bg-sky-500/18 text-white'
                         : 'border-white/12 bg-white/5 text-zinc-300 hover:border-white/30 hover:bg-white/10'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="h-3 w-3 rounded-full border border-white/40 shrink-0"
-                            style={{ backgroundColor: d.suitColor }}
-                          />
-                          <span className="font-display text-sm font-bold tracking-wide">
-                            {d.role}
-                          </span>
-                          <span className="text-xs text-zinc-400">· {d.name}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <DriverHelmetAvatar
+                          driverId={d.id}
+                          shellColor={d.helmetColor}
+                          accentColor={d.accentColor}
+                          visorColor={d.visorColor}
+                          className="h-9 w-9 shrink-0"
+                        />
+                        <div className="min-w-0 leading-tight">
+                          <div className="truncate font-display text-xs font-bold text-white">
+                            {d.name.split(' ')[0]} · {d.role}
+                          </div>
+                          <div className="mt-0.5 truncate text-[10px] font-medium text-sky-300/90">
+                            {d.specialty}
+                          </div>
                         </div>
-                        <p className="mt-1 text-[11px] text-zinc-400">{d.tagline}</p>
                       </div>
                       {active && (
-                        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-sky-500 text-white">
-                          <Check className="h-3.5 w-3.5 stroke-[2.75]" />
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500 text-white">
+                          <Check className="h-3 w-3 stroke-[2.75]" />
                         </span>
                       )}
                     </div>

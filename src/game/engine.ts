@@ -77,6 +77,7 @@ interface RemoteRacerState {
   targetSteer: number;
   targetSpeedKmh: number;
   targetBoost: boolean;
+  targetBraking: boolean;
   s: number;
   lateral: number;
   lap: number;
@@ -338,6 +339,10 @@ export class ApexGameEngine {
     mode: GameMode;
     muted: boolean;
     volume?: number;
+    engineVolume?: number;
+    engineMuted?: boolean;
+    uiVoiceVolume?: number;
+    uiVoiceMuted?: boolean;
     driverId?: DriverId;
     customization?: CarCustomization;
     upgrades?: CarUpgrades;
@@ -353,6 +358,10 @@ export class ApexGameEngine {
     if (initial.upgrades) this.upgrades = { ...initial.upgrades };
     if (typeof initial.volume === 'number') this.audio.setVolume(initial.volume);
     this.audio.setMuted(initial.muted);
+    if (typeof initial.engineVolume === 'number') this.audio.setEngineVolume(initial.engineVolume);
+    if (typeof initial.engineMuted === 'boolean') this.audio.setEngineMuted(initial.engineMuted);
+    if (typeof initial.uiVoiceVolume === 'number') this.audio.setUiVoiceVolume(initial.uiVoiceVolume);
+    if (typeof initial.uiVoiceMuted === 'boolean') this.audio.setUiVoiceMuted(initial.uiVoiceMuted);
 
     // Software WebGL detection per Three.js skill directive
     this.isSoftwareGl = (() => {
@@ -1058,6 +1067,7 @@ export class ApexGameEngine {
       targetSteer: 0,
       targetSpeedKmh: 0,
       targetBoost: false,
+      targetBraking: false,
       s: slot.s,
       lateral: slot.lateral,
       lap: 1,
@@ -1185,6 +1195,7 @@ export class ApexGameEngine {
     rp.targetSteer = payload.steer;
     rp.targetSpeedKmh = payload.speedKmh;
     rp.targetBoost = payload.boost;
+    rp.targetBraking = Boolean(payload.braking || payload.speedKmh < -0.5);
     rp.lap = payload.lap;
     rp.s = payload.s;
     rp.lateral = payload.lateral;
@@ -1200,6 +1211,10 @@ export class ApexGameEngine {
 
   private emitLocalTelemetry(): void {
     if (!this.multiplayerActive || !this.playerRig || !this.callbacks.onLocalTelemetry) return;
+    const netSpeedKmh =
+      this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1
+        ? -this.reverseSpeedKmh
+        : this.playerSpeedKmh;
     this.callbacks.onLocalTelemetry({
       x: Number(this.playerRig.root.position.x.toFixed(2)),
       y: Number(this.playerRig.root.position.y.toFixed(2)),
@@ -1208,8 +1223,9 @@ export class ApexGameEngine {
       pitch: Number(this.playerRig.chassis.rotation.x.toFixed(4)),
       roll: Number(this.playerRig.chassis.rotation.z.toFixed(4)),
       steer: Number(this.playerSteer.toFixed(3)),
-      speedKmh: Math.round(this.playerSpeedKmh),
+      speedKmh: Math.round(netSpeedKmh),
       boost: this.playerNitroActive,
+      braking: this.input.brake || this.reverseSpeedKmh > 0.1,
       lap: this.lap,
       s: Number(this.playerS.toFixed(2)),
       lateral: Number(this.playerLateral.toFixed(2)),
@@ -1246,7 +1262,8 @@ export class ApexGameEngine {
       for (const w of rp.rig.wheels) {
         w.rotation.x -= rp.wheelAngle;
       }
-      rp.rig.tailLightMat.emissiveIntensity = isNight ? 2.6 : 1.3;
+      rp.rig.tailLightMat.emissiveIntensity =
+        rp.targetBraking || rp.targetSpeedKmh < -0.5 ? 6.2 : isNight ? 2.6 : 1.3;
       for (const flame of rp.rig.nitroFlames) {
         flame.visible = rp.targetBoost;
         if (rp.targetBoost) {
@@ -1692,6 +1709,26 @@ export class ApexGameEngine {
     this.emitHud();
   }
 
+  public setEngineVolume(volume: number): void {
+    this.audio.setEngineVolume(volume);
+  }
+
+  public setEngineMuted(muted: boolean): void {
+    this.audio.setEngineMuted(muted);
+  }
+
+  public setUiVoiceVolume(volume: number): void {
+    this.audio.setUiVoiceVolume(volume);
+  }
+
+  public setUiVoiceMuted(muted: boolean): void {
+    this.audio.setUiVoiceMuted(muted);
+  }
+
+  public setVoiceDucking(active: boolean): void {
+    this.audio.setVoiceDucking(active);
+  }
+
   public shiftGearUp(): void {
     const prev = this.manualGear;
     if (this.transmissionMode === 'auto') {
@@ -1836,7 +1873,7 @@ export class ApexGameEngine {
     }
 
     const isNight = this.getTrackSpec().isNight;
-    rig.tailLightMat.emissiveIntensity = braking ? 5.2 : isNight ? 2.6 : 1.3;
+    rig.tailLightMat.emissiveIntensity = braking ? 6.4 : isNight ? 2.6 : 1.3;
 
     for (const flame of rig.nitroFlames) {
       flame.visible = nitroActive;
@@ -1924,8 +1961,8 @@ export class ApexGameEngine {
 
   private getGearAndRpm(): { gear: number; rpmRatio: number } {
     const car = this.getCarSpec();
-    const ratio = THREE.MathUtils.clamp(this.playerSpeedKmh / Math.max(car.topSpeedKmh, 1), 0, 1.65);
-    const thresholds = [0, 0.167, 0.333, 0.5, 0.667, 0.833, 1.68];
+    const ratio = THREE.MathUtils.clamp(this.playerSpeedKmh / Math.max(car.topSpeedKmh, 1), 0, 2.05);
+    const thresholds = [0, 0.167, 0.333, 0.5, 0.667, 0.833, 2.08];
     let gear = 1;
     for (let i = 0; i < 6; i++) {
       if (ratio >= thresholds[i]) gear = i + 1;
@@ -1956,6 +1993,7 @@ export class ApexGameEngine {
     this.phase = 'finished';
     this.audio.pauseLoops();
     this.audio.setAmbientContext('paused');
+    this.audio.playFinish();
     if (this.multiplayerActive) {
       this.emitLocalTelemetry();
       this.callbacks.onMultiplayerFinish?.(this.raceTimeMs);
@@ -2192,6 +2230,7 @@ export class ApexGameEngine {
       if (sec <= 3 && sec >= 1 && sec < this.lastCountdownBeep) {
         this.lastCountdownBeep = sec;
         this.setStartLights(4 - sec);
+        this.audio.playCountdown(false);
       }
       if (this.countdownTimer <= 0) {
         this.phase = 'racing';
@@ -2269,12 +2308,18 @@ export class ApexGameEngine {
       this.nitroDepletedLock = false;
     }
 
-    const canManualNitro = wantsManualNitro && !this.nitroDepletedLock && this.nitroFuel > 0;
+    const isReversingState = this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1;
+    const canManualNitro =
+      wantsManualNitro &&
+      !this.nitroDepletedLock &&
+      this.nitroFuel > 0 &&
+      !isReversingState &&
+      !this.input.brake;
     if (canManualNitro && !this.careerPrevManualNitro) {
       this.careerNitroUses += 1;
     }
     this.careerPrevManualNitro = canManualNitro;
-    this.playerNitroActive = canManualNitro || this.boostPadTimer > 0;
+    this.playerNitroActive = canManualNitro || (this.boostPadTimer > 0 && !isReversingState);
 
     if (canManualNitro) {
       this.nitroFuel = Math.max(0, this.nitroFuel - (100 / 3.5) * dt);
@@ -2286,16 +2331,17 @@ export class ApexGameEngine {
     }
     this.playerNitro = this.nitroFuel / 100;
 
-    // Hypercar speed curve:
-    // - Normal driving (GAS without Nitro): smoothly climbs gears 1–6 to ~340–350 KM/H
-    // - Nitro Boost active: surges into 450–550 KM/H (peaking 525–550 KM/H)
-    // - Smoothly decelerates back down toward ~350 KM/H when Nitro ends or tank hits 0
-    const normalTopSpeed = Math.min(350, carSpec.topSpeedKmh + (this.upgrades.speed - 1) * 1.5);
-    const nitroTopSpeed = Math.min(550, 525 + (this.nitroLevel - 1) * 7.5 + nitroStar * 2.5);
+    // Controllable speed curve:
+    // - Normal driving: cruising floor 50, smooth acceleration up to max 150 without nitro
+    // - Nitro Boost active: smoothly surges up to max 300
+    // - Smoothly decelerates back down toward 150 when Nitro ends or is released
+    const BASE_CRUISE_SPEED = 50;
+    const normalTopSpeed = Math.min(150, carSpec.topSpeedKmh + (this.upgrades.speed - 1) * 0.6);
+    const nitroTopSpeed = Math.min(300, 285 + (this.nitroLevel - 1) * 5 + nitroStar * 1.25);
     const baseTopSpeed = this.playerNitroActive ? nitroTopSpeed : normalTopSpeed;
 
-    // Even manual gear ceilings across 0–350 KM/H (6th gear extends to nitroTopSpeed during boost)
-    const manualGearMaxFractions = [0, 0.17, 0.34, 0.5, 0.67, 0.84, 1.0];
+    // Even manual gear ceilings across 0–150 (6th gear extends up to nitroTopSpeed during boost)
+    const manualGearMaxFractions = [0, 0.28, 0.44, 0.58, 0.72, 0.86, 1.0];
     const effectiveMaxSpeed =
       this.transmissionMode === 'manual' && this.manualGear >= 1
         ? this.manualGear === 6
@@ -2309,69 +2355,100 @@ export class ApexGameEngine {
       (this.mode === 'highway' && !this.input.brake && this.transmissionMode === 'auto');
 
     if (this.transmissionMode === 'manual' && this.manualGear === -1) {
-      // Reverse gear: responsive braking down to 0, then reverse up to 55 km/h
+      // Manual reverse gear: brake cleanly down to 0, then accelerate backward up to -40
       if (this.playerSpeedKmh > 2) {
-        this.playerSpeedKmh = Math.max(0, this.playerSpeedKmh - (260 + this.playerSpeedKmh * 0.35) * dt);
+        this.playerSpeedKmh = Math.max(0, this.playerSpeedKmh - (155 + this.playerSpeedKmh * 0.6) * dt);
         this.reverseSpeedKmh = 0;
-      } else if (this.input.throttle) {
-        this.reverseSpeedKmh = Math.min(55, this.reverseSpeedKmh + 62 * dt);
-      } else if (this.input.brake) {
-        this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 140 * dt);
       } else {
-        this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 36 * dt);
+        this.playerSpeedKmh = 0;
+        if (this.input.throttle || this.input.brake) {
+          this.reverseSpeedKmh = Math.min(40, this.reverseSpeedKmh + 46 * dt);
+        } else {
+          this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 48 * dt);
+        }
       }
+    } else if (this.input.brake) {
+      // Dedicated Brake / Reverse behavior:
+      // 1) Moving forward -> strong braking deceleration down to 0 (no instant snap to reverse)
+      // 2) At standstill (0) -> smoothly accelerate backward up to max -40
+      if (this.playerSpeedKmh > 2) {
+        this.playerSpeedKmh = Math.max(0, this.playerSpeedKmh - (155 + this.playerSpeedKmh * 0.6) * dt);
+        this.reverseSpeedKmh = 0;
+      } else {
+        this.playerSpeedKmh = 0;
+        this.reverseSpeedKmh = Math.min(40, this.reverseSpeedKmh + 46 * dt);
+      }
+    } else if (this.reverseSpeedKmh > 0.1) {
+      // Releasing Brake/Reverse while moving backward smoothly glides back to 0 before resuming forward drive
+      this.playerSpeedKmh = 0;
+      this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 52 * dt);
     } else {
-      this.reverseSpeedKmh = Math.max(0, this.reverseSpeedKmh - 150 * dt);
+      this.reverseSpeedKmh = 0;
       if (this.transmissionMode === 'manual' && this.manualGear === 0) {
-        // Neutral: free coasting & engine revving
-        this.playerSpeedKmh -= (24 + this.playerSpeedKmh * 0.14) * dt;
-      } else if (this.input.brake && this.playerSpeedKmh > 4) {
-        // Strong, responsive carbon-ceramic hypercar braking to shed speed quickly before sharp turns
-        this.playerSpeedKmh = Math.max(0, this.playerSpeedKmh - (285 + this.playerSpeedKmh * 0.42) * dt);
+        // Neutral: free coasting
+        this.playerSpeedKmh = Math.max(0, this.playerSpeedKmh - (14 + this.playerSpeedKmh * 0.14) * dt);
       } else if (this.playerNitroActive) {
-        const boostPull = Math.max(0, effectiveMaxSpeed - this.playerSpeedKmh) * 1.35;
         if (this.playerSpeedKmh < effectiveMaxSpeed) {
+          const boostGap = Math.max(0, effectiveMaxSpeed - this.playerSpeedKmh);
+          const boostPull = Math.min(72, boostGap * 0.45);
           this.playerSpeedKmh = Math.min(
             effectiveMaxSpeed,
-            this.playerSpeedKmh + (175 * carSpec.acceleration * accelMult + boostPull) * dt
+            this.playerSpeedKmh + (42 * carSpec.acceleration * accelMult + boostPull) * dt
           );
         } else {
-          this.playerSpeedKmh -= (24 + (this.playerSpeedKmh - effectiveMaxSpeed) * 1.45) * dt;
+          this.playerSpeedKmh -= (18 + (this.playerSpeedKmh - effectiveMaxSpeed) * 1.25) * dt;
         }
       } else if (wantsGas) {
-        if (this.playerSpeedKmh < effectiveMaxSpeed) {
-          const accelCurve = 1 - Math.pow(this.playerSpeedKmh / Math.max(effectiveMaxSpeed, 1), 1.45);
+        // Bring normal forward driving swiftly up to the 50 cruising minimum, then build smoothly to 150
+        if (this.playerSpeedKmh < Math.min(BASE_CRUISE_SPEED, effectiveMaxSpeed)) {
+          this.playerSpeedKmh = Math.min(
+            Math.min(BASE_CRUISE_SPEED, effectiveMaxSpeed),
+            this.playerSpeedKmh + 85 * dt
+          );
+        } else if (this.playerSpeedKmh < effectiveMaxSpeed) {
+          const normSpan = Math.max(1, effectiveMaxSpeed - BASE_CRUISE_SPEED);
+          const progress = THREE.MathUtils.clamp((this.playerSpeedKmh - BASE_CRUISE_SPEED) / normSpan, 0, 1);
+          const accelCurve = 1 - Math.pow(progress, 1.35) * 0.72;
           this.playerSpeedKmh = Math.min(
             effectiveMaxSpeed,
-            this.playerSpeedKmh + Math.max(18, 125 * carSpec.acceleration * accelMult * accelCurve) * dt
+            this.playerSpeedKmh + Math.max(9, 32 * carSpec.acceleration * accelMult * accelCurve) * dt
           );
         } else {
-          // Smooth deceleration back down toward ~350 KM/H when Nitro ends (or above manual gear ceiling)
-          this.playerSpeedKmh -= (28 + (this.playerSpeedKmh - effectiveMaxSpeed) * 1.45) * dt;
+          // Smooth deceleration back down toward 150 when Nitro ends or is released
+          this.playerSpeedKmh -= (20 + (this.playerSpeedKmh - effectiveMaxSpeed) * 1.15) * dt;
         }
+      } else if (this.playerSpeedKmh > normalTopSpeed) {
+        // Smooth deceleration from Nitro boost speeds back toward normal 150 cap
+        this.playerSpeedKmh -= (22 + (this.playerSpeedKmh - normalTopSpeed) * 1.15) * dt;
+      } else if (this.playerSpeedKmh > BASE_CRUISE_SPEED) {
+        // Gentle coasting down toward the 50 base cruising speed
+        this.playerSpeedKmh = Math.max(
+          BASE_CRUISE_SPEED,
+          this.playerSpeedKmh - (14 + (this.playerSpeedKmh - BASE_CRUISE_SPEED) * 0.22) * dt
+        );
       } else {
-        // Natural engine braking & aerodynamic drag
-        this.playerSpeedKmh -= (24 + this.playerSpeedKmh * 0.16) * dt;
+        // Maintain steady minimum cruising floor when driving normally
+        this.playerSpeedKmh = Math.min(BASE_CRUISE_SPEED, this.playerSpeedKmh + 40 * dt);
       }
     }
 
     // Slight scrub off the racing line on curbs
     if (Math.abs(this.playerLateral) > halfW - 0.5) {
-      this.playerSpeedKmh *= Math.max(0.86, 1 - dt * 0.24);
+      this.playerSpeedKmh *= Math.max(0.88, 1 - dt * 0.2);
     }
 
-    this.playerSpeedKmh = THREE.MathUtils.clamp(this.playerSpeedKmh, 0, Math.min(550, topSpeed));
+    this.playerSpeedKmh = THREE.MathUtils.clamp(this.playerSpeedKmh, 0, Math.min(300, topSpeed));
 
     // Track Career mission speed metrics
     if (this.playerSpeedKmh > this.careerPeakSpeedKmh) {
       this.careerPeakSpeedKmh = this.playerSpeedKmh;
     }
-    if (this.playerSpeedKmh >= 350) {
+    if (this.playerSpeedKmh >= 220) {
       this.careerHyperSpeedSec += dt;
     }
 
     // Drift mechanics (brake + steering kicks out rear lightly while preserving control)
-    const wantsDrift = this.input.brake && Math.abs(this.playerSteer) > 0.28 && this.playerSpeedKmh > 125;
+    const wantsDrift = this.input.brake && Math.abs(this.playerSteer) > 0.28 && this.playerSpeedKmh > 65;
     this.playerDrifting = wantsDrift;
     const targetDrift = wantsDrift ? -this.playerSteer * 0.22 : 0;
     this.playerDriftAngle = THREE.MathUtils.damp(this.playerDriftAngle, targetDrift, 9.5, dt);
@@ -2395,8 +2472,8 @@ export class ApexGameEngine {
         ? steeringActive && (this.input.throttle || this.input.brake || this.reverseSpeedKmh > 0.1)
           ? 0.45
           : 0
-        : THREE.MathUtils.clamp(absSpeed / 48, 0.35, 1.0) *
-          THREE.MathUtils.lerp(1.0, 0.72, THREE.MathUtils.clamp((absSpeed - 220) / 300, 0, 1));
+        : THREE.MathUtils.clamp(absSpeed / 36, 0.4, 1.0) *
+          THREE.MathUtils.lerp(1.0, 0.72, THREE.MathUtils.clamp((absSpeed - 120) / 180, 0, 1));
     const maxTurnRate = 1.65 * carSpec.handling * handleMult * driftBonus;
     const targetYawVel = -this.playerSteer * maxTurnRate * speedSteerScale * directionSign;
     this.playerYawVel = THREE.MathUtils.damp(this.playerYawVel, targetYawVel, wantsDrift ? 7.5 : 13.0, dt);
@@ -2428,16 +2505,17 @@ export class ApexGameEngine {
     this.playerPitch = THREE.MathUtils.damp(this.playerPitch, targetPitch, 10, dt);
 
     // Track body roll purely from manual steering force (never auto-aligns yaw)
-    const desiredLatForce = this.playerSteer * (absSpeed / 120) * 6.5;
+    const desiredLatForce = this.playerSteer * (absSpeed / 80) * 6.5;
     this.playerLateralVel = THREE.MathUtils.damp(this.playerLateralVel, desiredLatForce, 10, dt);
     this.playerRoll = THREE.MathUtils.damp(
       this.playerRoll,
-      THREE.MathUtils.clamp(this.playerYawVel * (absSpeed / 260) * 0.095, -0.14, 0.14),
+      THREE.MathUtils.clamp(this.playerYawVel * (absSpeed / 150) * 0.085, -0.14, 0.14),
       10,
       dt
     );
 
     // Outer barrier / wall collision: clamps position flush against wall WITHOUT auto-turning heading!
+    let frameScrapeIntensity = 0;
     const wallLimit = halfW - 1.1;
     if (Math.abs(lateral) > wallLimit) {
       const sideSign = Math.sign(lateral);
@@ -2465,9 +2543,16 @@ export class ApexGameEngine {
         }
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.12 + impactSeverity * 0.2);
 
+        if (absSpeed > 18) {
+          frameScrapeIntensity = THREE.MathUtils.clamp((absSpeed / 150) * (0.4 + impactSeverity * 0.8), 0.15, 1);
+        }
+
         if (this.hitCooldown <= 0 && absSpeed > 25) {
           this.careerCollisions += 1;
-          this.audio.playImpact(false, THREE.MathUtils.clamp(impactSeverity * (absSpeed / 280), 0.2, 1));
+          this.audio.playImpact(
+            impactSeverity > 0.45,
+            THREE.MathUtils.clamp(impactSeverity * (absSpeed / 150), 0.25, 1)
+          );
           this.hitCooldown = 0.35;
         }
 
@@ -2533,12 +2618,13 @@ export class ApexGameEngine {
           return;
         }
         this.lap++;
+        this.audio.playLapChime(this.lap === targetLaps);
         this.triggerCallout(this.lap === targetLaps ? 'Final Lap' : `Lap ${this.lap}`);
       } else {
         this.timeLeftSec += 22;
         this.lap++;
         this.triggerCallout('Checkpoint +22s');
-        this.audio.playBoostPad();
+        this.audio.playCheckpointChime();
       }
     }
 
@@ -2569,7 +2655,7 @@ export class ApexGameEngine {
       this.playerRig,
       this.playerSteer,
       dsForward * 0.85,
-      this.input.brake,
+      this.input.brake || this.reverseSpeedKmh > 0.1,
       this.playerNitroActive
     );
 
@@ -2637,10 +2723,10 @@ export class ApexGameEngine {
         }
         const gap = this.totalProgress - r.totalProgress;
         const rubberBand = THREE.MathUtils.clamp(gap * 0.14, -24, 34);
-        const aiBase = lvl ? lvl.aiBaseSpeed : 305;
-        const aiMin = lvl ? lvl.aiMinSpeed : 235;
-        const aiMax = lvl ? lvl.aiMaxSpeed : 355;
-        const aiTargetKmh = THREE.MathUtils.clamp(aiBase * r.baseSkill + rubberBand, aiMin, aiMax);
+        const aiBase = lvl ? lvl.aiBaseSpeed : 124;
+        const aiMin = lvl ? lvl.aiMinSpeed : 92;
+        const aiMax = lvl ? lvl.aiMaxSpeed : 148;
+        const aiTargetKmh = THREE.MathUtils.clamp(aiBase * r.baseSkill + rubberBand * 0.45, aiMin, aiMax);
         r.speedKmh = THREE.MathUtils.damp(r.speedKmh, aiTargetKmh, 1.8, dt);
         const rds = (r.speedKmh / 6.1) * 1.8 * dt;
         r.prevS = r.s;
@@ -2673,12 +2759,12 @@ export class ApexGameEngine {
         const dist = Math.hypot(dx, dz) || 1;
         this.playerPos.x += (dx / dist) * 0.85;
         this.playerPos.z += (dz / dist) * 0.85;
-        this.playerSpeedKmh = Math.max(75, this.playerSpeedKmh * (r.isTraffic ? 0.72 : 0.88));
-        this.shakeIntensity = 0.42;
+        this.playerSpeedKmh = Math.max(50, this.playerSpeedKmh * (r.isTraffic ? 0.72 : 0.88));
+        this.shakeIntensity = 0.36;
         if (this.mode === 'highway') this.combo = 1;
         if (this.hitCooldown <= 0) {
           this.careerCollisions += 1;
-          this.audio.playImpact(true, THREE.MathUtils.clamp(this.playerSpeedKmh / 320, 0.35, 1));
+          this.audio.playImpact(true, THREE.MathUtils.clamp(this.playerSpeedKmh / 180, 0.35, 1));
           this.hitCooldown = 0.45;
         }
         // Brief orange metallic collision spark burst
@@ -2692,7 +2778,7 @@ export class ApexGameEngine {
         Math.abs(dsGap) < 6.2 &&
         latGap < 4.2 &&
         r.nearMissCooldown <= 0 &&
-        this.playerSpeedKmh > 130
+        this.playerSpeedKmh > 65
       ) {
         r.nearMissCooldown = 2.0;
         this.nearMisses++;
@@ -2721,9 +2807,9 @@ export class ApexGameEngine {
           const dist = Math.hypot(dx, dz) || 1;
           this.playerPos.x += (dx / dist) * 0.6;
           this.playerPos.z += (dz / dist) * 0.6;
-          this.playerSpeedKmh = Math.max(85, this.playerSpeedKmh * 0.94);
-          this.shakeIntensity = 0.28;
-          this.audio.playImpact(true, THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0.25, 0.85));
+          this.playerSpeedKmh = Math.max(50, this.playerSpeedKmh * 0.94);
+          this.shakeIntensity = 0.24;
+          this.audio.playImpact(true, THREE.MathUtils.clamp(this.playerSpeedKmh / 200, 0.25, 0.85));
           this.hitCooldown = 0.45;
           _tmpVecA.copy(this.playerRig.root.position);
           _tmpVecA.y += 0.6;
@@ -2824,7 +2910,11 @@ export class ApexGameEngine {
       drifting: this.playerDrifting,
       nitroActive: this.playerNitroActive,
       lateralVel: this.playerLateralVel,
+      steerAngle: this.playerSteer,
       screechIntensity,
+      scrapeIntensity: frameScrapeIntensity,
+      reverseSpeedKmh: this.reverseSpeedKmh,
+      braking: this.input.brake,
     });
     if (this.transmissionMode === 'manual') {
       this.liveGear = this.manualGear;
@@ -2832,16 +2922,19 @@ export class ApexGameEngine {
         const targetRpm = this.input.throttle ? 0.78 : 0.12;
         this.liveRpmRatio = THREE.MathUtils.damp(this.liveRpmRatio, targetRpm, 9, dt);
       } else if (this.manualGear === -1) {
-        const revRatio = THREE.MathUtils.clamp(this.reverseSpeedKmh / 55, 0.12, 0.92);
+        const revRatio = THREE.MathUtils.clamp(this.reverseSpeedKmh / 40, 0.12, 0.92);
         this.liveRpmRatio = THREE.MathUtils.damp(this.liveRpmRatio, revRatio, 10, dt);
       } else {
-        const gearMins = [0, 0, 0.12, 0.28, 0.44, 0.6, 0.77];
-        const gearMaxs = [0, 0.17, 0.34, 0.5, 0.67, 0.84, 1.68];
+        const gearMins = [0, 0, 0.22, 0.38, 0.52, 0.66, 0.8];
+        const gearMaxs = [0, 0.28, 0.44, 0.58, 0.72, 0.86, 2.08];
         const lo = gearMins[this.manualGear] * normalTopSpeed;
         const hi = gearMaxs[this.manualGear] * normalTopSpeed;
-        const targetRpm = THREE.MathUtils.clamp((this.playerSpeedKmh - lo) / Math.max(hi - lo, 25), 0.12, 1.0);
+        const targetRpm = THREE.MathUtils.clamp((this.playerSpeedKmh - lo) / Math.max(hi - lo, 16), 0.12, 1.0);
         this.liveRpmRatio = THREE.MathUtils.damp(this.liveRpmRatio, this.input.throttle ? Math.max(0.24, targetRpm) : targetRpm, 11, dt);
       }
+    } else if (this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1) {
+      this.liveGear = -1;
+      this.liveRpmRatio = THREE.MathUtils.clamp(0.18 + (this.reverseSpeedKmh / 40) * 0.68, 0.18, 0.88);
     } else {
       this.liveGear = this.playerSpeedKmh < 1 && !wantsGas ? 0 : gearbox.gear;
       this.liveRpmRatio = gearbox.rpmRatio;
@@ -2895,12 +2988,18 @@ export class ApexGameEngine {
       _camCurrentLook.z = THREE.MathUtils.damp(_camCurrentLook.z, _camGoalLook.z, followLambda + 2, dt);
     }
 
-    // Subtle impact screen shake
+    // Proportional impact + high-speed nitro vibration shake
+    const boostShake = dynamicFov && this.playerSpeedKmh > 150
+      ? THREE.MathUtils.clamp((this.playerSpeedKmh - 150) / 150, 0, 1) * (this.playerNitroActive ? 0.045 : 0.022)
+      : 0;
+    const activeShake = this.shakeIntensity + boostShake;
     if (this.shakeIntensity > 0.005) {
       this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 12, dt);
+    }
+    if (activeShake > 0.005) {
       _tmpVecC.set(
-        (Math.random() - 0.5) * this.shakeIntensity,
-        (Math.random() - 0.5) * this.shakeIntensity * 0.7,
+        (Math.random() - 0.5) * activeShake,
+        (Math.random() - 0.5) * activeShake * 0.7,
         0
       );
       this.camera.position.copy(_camCurrentPos).add(_tmpVecC);
@@ -2909,15 +3008,15 @@ export class ApexGameEngine {
     }
 
     this.camera.lookAt(_camCurrentLook);
-    // Subtle corner roll
-    this.camera.rotation.z += -this.playerSteer * (this.playerSpeedKmh / 480) * 0.032;
+    // Subtle corner roll scaled proportionally to 0–300 speed range
+    this.camera.rotation.z += -this.playerSteer * (this.playerSpeedKmh / 280) * 0.032;
 
-    // Dynamic speed FOV warp: smoothly widens 60 -> 78 (normal 0–350 KM/H) -> 88 (Nitro Boost 350–550 KM/H)
+    // Dynamic speed FOV warp: smoothly widens 60 -> 74 (normal 0–150) -> 84 (Nitro Boost 150–300)
     const baseFov = this.cameraMode === 'hood' ? 64 : 60;
-    const normalFrac = THREE.MathUtils.clamp(this.playerSpeedKmh / 350, 0, 1);
-    const boostFrac = THREE.MathUtils.clamp((this.playerSpeedKmh - 350) / 200, 0, 1);
+    const normalFrac = THREE.MathUtils.clamp(this.playerSpeedKmh / 150, 0, 1);
+    const boostFrac = THREE.MathUtils.clamp((this.playerSpeedKmh - 150) / 150, 0, 1);
     const targetFov = dynamicFov
-      ? Math.min(88, baseFov + normalFrac * 18 + (this.playerNitroActive ? Math.max(4, boostFrac * 10) : boostFrac * 6))
+      ? Math.min(84, baseFov + normalFrac * 14 + (this.playerNitroActive ? Math.max(3, boostFrac * 10) : boostFrac * 6))
       : baseFov;
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6.2, dt);
     this.camera.updateProjectionMatrix();
@@ -2964,7 +3063,11 @@ export class ApexGameEngine {
     this.callbacks.onHudUpdate({
       phase: this.phase,
       mode: this.mode,
-      speedKmh: Math.round(this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1 ? this.reverseSpeedKmh : this.playerSpeedKmh),
+      speedKmh: Math.round(
+        this.reverseSpeedKmh > 0.1 && this.playerSpeedKmh < 1
+          ? -this.reverseSpeedKmh
+          : this.playerSpeedKmh
+      ),
       gear,
       gearLabel: this.getGearLabel(gear),
       transmissionMode: this.transmissionMode,

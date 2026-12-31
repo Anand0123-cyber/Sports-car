@@ -6,30 +6,34 @@ import {
   Flame,
   Loader2,
   Maximize2,
-  Mic,
-  MicOff,
   Minimize2,
   Minus,
   Pause,
   Play,
   Plus,
-  Volume2,
-  VolumeX,
   ArrowLeft,
   ArrowRight,
   RotateCcw,
 } from 'lucide-react';
 import { ControlInput, HudSnapshot } from '../game/types';
 import { VoiceStateSnapshot } from '../game/voiceChat';
+import {
+  MicActiveIcon,
+  MicMutedIcon,
+  SpeakingBars,
+} from './icons/MultiplayerIcons';
+import { AudioMixerIcon, SpeakerQuickIcon } from './icons/AudioIcons';
 
 interface HudProps {
   hud: HudSnapshot;
   coins: number;
   isTouch: boolean;
   isMultiplayer?: boolean;
+  mpRoomCode?: string;
   voiceState?: VoiceStateSnapshot;
   activeSpeakers?: string[];
   onToggleMic?: () => void;
+  onOpenAudioMixer?: () => void;
   onPauseToggle: () => void;
   onCycleCamera: () => void;
   onToggleMute: () => void;
@@ -55,9 +59,11 @@ export function Hud({
   coins,
   isTouch,
   isMultiplayer = false,
+  mpRoomCode,
   voiceState,
   activeSpeakers = [],
   onToggleMic,
+  onOpenAudioMixer,
   onPauseToggle,
   onCycleCamera,
   onToggleMute,
@@ -162,6 +168,34 @@ export function Hud({
       };
 
       return {
+        onPointerDown: (e: React.PointerEvent) => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore capture errors on older WebViews
+          }
+          setState(true);
+        },
+        onPointerUp: (e: React.PointerEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+          setState(false);
+        },
+        onPointerCancel: (e: React.PointerEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setState(false);
+        },
         onTouchStart: (e: React.TouchEvent) => {
           e.preventDefault();
           e.stopPropagation();
@@ -176,19 +210,6 @@ export function Hud({
           e.preventDefault();
           e.stopPropagation();
           setState(false);
-        },
-        onMouseDown: (e: React.MouseEvent) => {
-          if (e.button !== 0) return;
-          e.preventDefault();
-          setState(true);
-        },
-        onMouseUp: () => setState(false),
-        onMouseLeave: () => {
-          setPressed((prev) => {
-            if (!prev[key]) return prev;
-            onTouchInput({ [inputKey]: false });
-            return { ...prev, [key]: false };
-          });
         },
         onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
       };
@@ -246,8 +267,8 @@ export function Hud({
     'border border-white/15 bg-zinc-950/60 backdrop-blur-md text-zinc-100 shadow-[0_6px_20px_rgba(0,0,0,0.4)]';
 
   const speedLineOpacity =
-    hud.phase === 'racing' && hud.speedKmh > 220
-      ? Math.min(0.6, ((hud.speedKmh - 220) / 330) * (hud.nitroActive ? 0.65 : 0.42))
+    hud.phase === 'racing' && hud.speedKmh > 115
+      ? Math.min(0.6, ((hud.speedKmh - 115) / 185) * (hud.nitroActive ? 0.65 : 0.42))
       : 0;
 
   return (
@@ -262,7 +283,7 @@ export function Hud({
         WebkitTouchCallout: 'none',
       }}
     >
-      {/* Subtle radial edge speed lines at 220–550 KM/H */}
+      {/* Subtle radial edge speed lines at 115–300 KM/H */}
       {speedLineOpacity > 0.01 && (
         <div
           aria-hidden="true"
@@ -391,13 +412,36 @@ export function Hud({
           </div>
         )}
 
-        {/* Live Voice Speaking Badge (top-center during multiplayer races) */}
-        {isMultiplayer && activeSpeakers.length > 0 && (
-          <div className={`${glassCard} hidden sm:flex items-center gap-2 rounded-xl border-emerald-400/60 bg-emerald-950/70 px-3 py-1.5 text-emerald-100 shadow-[0_0_20px_rgba(52,211,153,0.3)]`}>
-            <Mic className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
-            <span className="max-w-[200px] truncate text-xs font-bold">
-              {activeSpeakers.join(', ')}
-            </span>
+        {/* Compact Live Multiplayer Position / Room / Speaker Pill Bar */}
+        {isMultiplayer && (
+          <div className="flex flex-col items-center gap-1.5">
+            <div className={`${glassCard} hidden sm:flex items-center gap-2.5 rounded-full border-cyan-400/35 bg-slate-950/72 px-3.5 py-1.5 text-white shadow-[0_6px_24px_rgba(0,0,0,0.45)]`}>
+              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-mp-online shrink-0" />
+              <span className="font-display text-xs font-extrabold tracking-wide text-white tabular-nums">
+                P{hud.position}
+                <span className="text-zinc-400 font-semibold">/{hud.totalRacers}</span>
+              </span>
+              {mpRoomCode && (
+                <>
+                  <span className="h-3 w-px bg-white/15" />
+                  <span className="font-mono text-[11px] font-bold tracking-[0.14em] text-cyan-200">
+                    {mpRoomCode}
+                  </span>
+                </>
+              )}
+              {activeSpeakers.length > 0 && (
+                <>
+                  <span className="h-3 w-px bg-white/15" />
+                  <span className="inline-flex items-center gap-1.5 text-emerald-200">
+                    <MicActiveIcon speaking className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                    <SpeakingBars active className="text-emerald-300" />
+                    <span className="max-w-[140px] truncate text-[11px] font-bold">
+                      {activeSpeakers.join(', ')}
+                    </span>
+                  </span>
+                </>
+              )}
+            </div>
           </div>
         )}
 
@@ -411,22 +455,33 @@ export function Hud({
                 disabled={voiceState.micBusy}
                 title={voiceState.micOn ? 'Mute microphone' : 'Unmute microphone'}
                 aria-label={voiceState.micOn ? 'Mute microphone' : 'Unmute microphone'}
-                className={`flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 backdrop-blur-md text-[11px] font-bold transition-all active:scale-95 cursor-pointer disabled:opacity-60 sm:h-10 ${
+                className={`relative flex h-10 sm:h-11 items-center justify-center gap-1.5 rounded-full border px-3 backdrop-blur-md text-[11px] font-bold uppercase tracking-wider transition-all active:scale-95 cursor-pointer disabled:opacity-60 ${
                   voiceState.micOn
                     ? voiceState.localSpeaking
-                      ? 'border-emerald-300 bg-emerald-500/35 text-emerald-100 shadow-[0_0_20px_rgba(52,211,153,0.55)]'
-                      : 'border-emerald-400/65 bg-emerald-500/22 text-emerald-200 hover:bg-emerald-500/32'
-                    : 'border-white/15 bg-zinc-950/60 text-zinc-200 hover:bg-zinc-800/80'
+                      ? 'border-emerald-300 bg-emerald-500/32 text-emerald-50 shadow-[0_0_22px_rgba(52,211,153,0.55)]'
+                      : 'border-emerald-400/65 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'border-rose-400/35 bg-slate-950/70 text-rose-200 hover:bg-rose-500/15'
                 }`}
               >
+                {voiceState.micOn && voiceState.localSpeaking && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-full border border-emerald-300/80 animate-mp-ring"
+                  />
+                )}
                 {voiceState.micBusy ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : voiceState.micOn ? (
-                  <Mic className="h-4 w-4" />
+                  <MicActiveIcon speaking={voiceState.localSpeaking} className="h-4 w-4 text-emerald-300" />
                 ) : (
-                  <MicOff className="h-4 w-4 text-rose-400" />
+                  <MicMutedIcon className="h-4 w-4 text-rose-400" />
                 )}
-                <span className="hidden sm:inline">{voiceState.micOn ? 'Mic' : 'Muted'}</span>
+                {voiceState.micOn && !voiceState.micBusy && (
+                  <SpeakingBars active={voiceState.localSpeaking} className="hidden sm:inline-flex" />
+                )}
+                <span className="hidden sm:inline">
+                  {voiceState.micOn ? 'Live' : 'Mic Off'}
+                </span>
               </button>
             )}
             <button
@@ -443,13 +498,15 @@ export function Hud({
               onClick={onToggleMute}
               title={hud.muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
               aria-label={hud.muted ? 'Unmute audio' : 'Mute audio'}
-              className={`${glassBtn} flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl transition-colors hover:bg-zinc-800/80 hover:text-white active:scale-95 cursor-pointer`}
+              className={`${glassBtn} flex h-10 w-10 sm:h-11 sm:w-11 items-center justify-center rounded-xl transition-all hover:bg-zinc-800/80 hover:text-white active:scale-95 cursor-pointer ${
+                hud.muted ? 'border-rose-400/45 text-rose-300' : 'text-zinc-100'
+              }`}
             >
-              {hud.muted ? (
-                <VolumeX className="h-4 w-4 text-red-400" />
-              ) : (
-                <Volume2 className="h-4 w-4 text-zinc-100" />
-              )}
+              <SpeakerQuickIcon
+                muted={hud.muted || hud.volume <= 0}
+                low={!hud.muted && hud.volume > 0 && hud.volume < 0.45}
+                className="h-4 w-4 sm:h-[18px] sm:w-[18px]"
+              />
             </button>
             <button
               type="button"
@@ -492,6 +549,15 @@ export function Hud({
           )}
         </div>
       </div>
+
+      {/* Mobile Compact Multiplayer Live Speaker Pill */}
+      {isMultiplayer && activeSpeakers.length > 0 && (
+        <div className={`${glassCard} sm:hidden mt-1 self-center inline-flex items-center gap-1.5 rounded-full border-emerald-400/55 bg-emerald-950/75 px-3 py-1 text-[10px] font-bold text-emerald-100 shadow-[0_0_16px_rgba(52,211,153,0.3)]`}>
+          <MicActiveIcon speaking className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+          <SpeakingBars active />
+          <span className="max-w-[160px] truncate">{activeSpeakers.join(', ')}</span>
+        </div>
+      )}
 
       {/* Mobile Compact Career Mission Objective Badge */}
       {hud.careerLevelId !== null && hud.careerGoalLabel && (
@@ -539,12 +605,12 @@ export function Hud({
             <div className="mt-4 rounded-xl border border-white/12 bg-white/5 px-3 py-2.5 text-left">
               <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-300">
                 <span className="inline-flex items-center gap-1.5">
-                  {hud.muted || hud.volume <= 0 ? (
-                    <VolumeX className="h-3.5 w-3.5 text-red-400" />
-                  ) : (
-                    <Volume2 className="h-3.5 w-3.5 text-amber-400" />
-                  )}
-                  Volume
+                  <SpeakerQuickIcon
+                    muted={hud.muted || hud.volume <= 0}
+                    low={!hud.muted && hud.volume > 0 && hud.volume < 0.45}
+                    className={`h-3.5 w-3.5 ${hud.muted || hud.volume <= 0 ? 'text-rose-400' : 'text-amber-400'}`}
+                  />
+                  Master Volume
                 </span>
                 <span className="tabular-nums text-amber-300">
                   {hud.muted ? 'OFF' : `${Math.round(hud.volume * 100)}%`}
@@ -560,6 +626,16 @@ export function Hud({
                 aria-label="Master volume"
                 className="mt-2 h-1.5 w-full cursor-pointer accent-amber-400"
               />
+              {onOpenAudioMixer && (
+                <button
+                  type="button"
+                  onClick={onOpenAudioMixer}
+                  className="mt-2.5 w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-400/35 bg-cyan-500/12 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-cyan-200 transition-all hover:bg-cyan-500/22 active:scale-95 cursor-pointer"
+                >
+                  <AudioMixerIcon className="h-3.5 w-3.5" />
+                  Audio Mixer
+                </button>
+              )}
             </div>
             <div className="mt-4 flex flex-col gap-2.5">
               {isMultiplayer && onToggleMic && voiceState && (
@@ -567,13 +643,17 @@ export function Hud({
                   type="button"
                   onClick={onToggleMic}
                   disabled={voiceState.micBusy}
-                  className={`w-full inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2 text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-60 ${
+                  className={`w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition-all active:scale-95 cursor-pointer disabled:opacity-60 ${
                     voiceState.micOn
                       ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                      : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10'
+                      : 'border-rose-400/35 bg-white/5 text-rose-200 hover:bg-rose-500/15'
                   }`}
                 >
-                  {voiceState.micOn ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5 text-rose-400" />}
+                  {voiceState.micOn ? (
+                    <MicActiveIcon speaking={voiceState.localSpeaking} className="h-4 w-4 text-emerald-300" />
+                  ) : (
+                    <MicMutedIcon className="h-4 w-4 text-rose-400" />
+                  )}
                   {voiceState.micOn ? 'Mute Voice Chat' : 'Unmute Voice Chat'}
                 </button>
               )}
@@ -638,11 +718,11 @@ export function Hud({
           <div className={`${glassCard} hidden md:flex items-center gap-2 rounded-xl px-3 py-1.5 text-[11px] font-medium text-zinc-300`}>
             <span>WASD / Arrows</span>
             <span className="text-zinc-600">·</span>
+            <span>S / Down Rev</span>
+            <span className="text-zinc-600">·</span>
             <span>Space / Shift Nitro</span>
             <span className="text-zinc-600">·</span>
             <span>Q / E Gear</span>
-            <span className="text-zinc-600">·</span>
-            <span>G Auto/Man</span>
             <span className="text-zinc-600">·</span>
             <span>C Cam</span>
           </div>
@@ -848,33 +928,65 @@ export function Hud({
               </div>
             </button>
 
+            {/* Dedicated Thumb-Friendly Brake & Reverse ("REV") Pedal */}
+            <button
+              type="button"
+              {...makeHoldHandlers('brake', 'brake')}
+              title="Brake / Reverse (Hold S or Down Arrow)"
+              aria-label="Brake or reverse"
+              className={`flex min-h-[58px] min-w-[66px] sm:h-[66px] sm:w-[74px] flex-col items-center justify-center gap-0.5 rounded-2xl border backdrop-blur-md transition-all duration-75 touch-none select-none cursor-pointer ${
+                pressed.brake || hud.gearLabel === 'R'
+                  ? 'scale-95 border-amber-300/90 bg-gradient-to-b from-red-600/60 to-amber-600/45 text-amber-50 shadow-[0_0_24px_rgba(239,68,68,0.6),0_0_12px_rgba(245,158,11,0.4)]'
+                  : 'border-red-400/45 bg-zinc-950/70 text-red-100 shadow-[0_6px_22px_rgba(0,0,0,0.45)] hover:border-red-300/70 hover:bg-red-950/40'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+                className="pointer-events-none h-5 w-5 sm:h-[22px] sm:w-[22px]"
+              >
+                {/* Downward double-chevron reverse / brake symbol */}
+                <path
+                  d="M7 6.5L12 11.5L17 6.5"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M7 12.2L12 17.2L17 12.2"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeOpacity="0.82"
+                />
+                <path
+                  d="M6.5 19.5H17.5"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span className="pointer-events-none font-display text-[10px] sm:text-[11px] font-extrabold uppercase tracking-widest leading-none">
+                REV
+              </span>
+            </button>
+
             {isTouch && (
-              <>
-                <button
-                  type="button"
-                  {...makeHoldHandlers('brake', 'brake')}
-                  aria-label="Brake or drift"
-                  className={`flex h-14 w-16 sm:h-16 sm:w-[70px] flex-col items-center justify-center rounded-2xl border backdrop-blur-md text-[11px] font-bold uppercase tracking-wider transition-all duration-75 touch-none select-none ${
-                    pressed.brake
-                      ? 'scale-95 border-red-400/80 bg-red-600/40 text-red-100 shadow-[0_0_18px_rgba(239,68,68,0.4)]'
-                      : 'border-red-400/35 bg-zinc-950/60 text-zinc-100 shadow-[0_6px_20px_rgba(0,0,0,0.4)]'
-                  }`}
-                >
-                  Brake
-                </button>
-                <button
-                  type="button"
-                  {...makeHoldHandlers('gas', 'throttle')}
-                  aria-label="Accelerate"
-                  className={`flex h-[68px] w-[72px] sm:h-[74px] sm:w-[78px] flex-col items-center justify-center rounded-2xl border backdrop-blur-md text-xs font-extrabold uppercase tracking-wider transition-all duration-75 touch-none select-none ${
-                    pressed.gas
-                      ? 'scale-95 border-emerald-300/85 bg-emerald-500/45 text-white shadow-[0_0_22px_rgba(16,185,129,0.45)]'
-                      : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100 shadow-[0_6px_20px_rgba(0,0,0,0.4)]'
-                  }`}
-                >
-                  Gas
-                </button>
-              </>
+              <button
+                type="button"
+                {...makeHoldHandlers('gas', 'throttle')}
+                aria-label="Accelerate"
+                className={`flex h-[68px] w-[72px] sm:h-[74px] sm:w-[78px] flex-col items-center justify-center rounded-2xl border backdrop-blur-md text-xs font-extrabold uppercase tracking-wider transition-all duration-75 touch-none select-none ${
+                  pressed.gas
+                    ? 'scale-95 border-emerald-300/85 bg-emerald-500/45 text-white shadow-[0_0_22px_rgba(16,185,129,0.45)]'
+                    : 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100 shadow-[0_6px_20px_rgba(0,0,0,0.4)]'
+                }`}
+              >
+                Gas
+              </button>
             )}
           </div>
         </div>

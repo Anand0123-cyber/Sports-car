@@ -6,6 +6,7 @@ import {
   DEFAULT_CUSTOMIZATION,
   DEFAULT_DRIVER_ID,
   DEFAULT_UPGRADES,
+  DRIVER_SPECS,
   DriverId,
   PaintFinish,
   RimFinishId,
@@ -91,6 +92,10 @@ export const DEFAULT_SAVE: SaveData = {
   selectedMode: 'circuit',
   muted: false,
   volume: 1.0,
+  engineVolume: 1.0,
+  engineMuted: false,
+  uiVoiceVolume: 1.0,
+  uiVoiceMuted: false,
   bestTimesMs: {},
   bestHighwayScore: 0,
   wins: 0,
@@ -241,9 +246,7 @@ export function loadSave(): SaveData {
       lastRewardAt: safeInt(parsed.lastRewardAt, 0),
       unlockedCars,
       selectedCar: parsed.selectedCar && unlockedCars.includes(parsed.selectedCar) ? parsed.selectedCar : 'veloce',
-      selectedDriver: (['pro_racer', 'street_driver', 'stunt_specialist'] as DriverId[]).includes(
-        parsed.selectedDriver as DriverId
-      )
+      selectedDriver: DRIVER_SPECS.some((d) => d.id === parsed.selectedDriver)
         ? (parsed.selectedDriver as DriverId)
         : DEFAULT_DRIVER_ID,
       selectedPaint: typeof parsed.selectedPaint === 'string' ? parsed.selectedPaint : 'cobalt',
@@ -256,6 +259,16 @@ export function loadSave(): SaveData {
         typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
           ? Math.max(0, Math.min(1, parsed.volume))
           : 1.0,
+      engineVolume:
+        typeof parsed.engineVolume === 'number' && Number.isFinite(parsed.engineVolume)
+          ? Math.max(0, Math.min(1, parsed.engineVolume))
+          : 1.0,
+      engineMuted: Boolean(parsed.engineMuted),
+      uiVoiceVolume:
+        typeof parsed.uiVoiceVolume === 'number' && Number.isFinite(parsed.uiVoiceVolume)
+          ? Math.max(0, Math.min(1, parsed.uiVoiceVolume))
+          : 1.0,
+      uiVoiceMuted: Boolean(parsed.uiVoiceMuted),
       bestTimesMs: parsed.bestTimesMs && typeof parsed.bestTimesMs === 'object' ? { ...parsed.bestTimesMs } : {},
       bestHighwayScore: safeInt(parsed.bestHighwayScore, 0),
       wins: safeInt(parsed.wins, 0),

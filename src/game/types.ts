@@ -3,13 +3,20 @@ export type GamePhase = 'menu' | 'entering' | 'countdown' | 'racing' | 'paused' 
 export type TrackId = 'amalfi' | 'alpine' | 'tokyo';
 export type CarId = 'veloce' | 'stratos' | 'hyperion';
 export type CameraMode = 'chase' | 'cockpit' | 'hood' | 'far';
-export type DriverId = 'pro_racer' | 'street_driver' | 'stunt_specialist';
+export type DriverId =
+  | 'pro_racer'
+  | 'street_driver'
+  | 'stunt_specialist'
+  | 'street_phantom'
+  | 'turbo_ace'
+  | 'track_champion';
 export type TransmissionMode = 'auto' | 'manual';
 
 export interface DriverSpec {
   id: DriverId;
   name: string;
   role: string;
+  specialty: string;
   tagline: string;
   modelUrl: string;
   suitColor: string;
@@ -179,11 +186,12 @@ export const DRIVER_SPECS: DriverSpec[] = [
     id: 'pro_racer',
     name: 'Alex Vance',
     role: 'Pro Formula Racer',
+    specialty: 'Balanced',
     tagline: 'White/Red FIA racing suit, glossy aero helmet & dark tinted visor',
     modelUrl: 'https://threejs.org/examples/models/gltf/Soldier.glb',
     suitColor: '#f1f5f9',
     secondaryColor: '#dc2626',
-    accentColor: '#991b1b',
+    accentColor: '#ef4444',
     helmetColor: '#f8fafc',
     visorColor: '#090d16',
     skinTone: '#e0b090',
@@ -193,16 +201,17 @@ export const DRIVER_SPECS: DriverSpec[] = [
     helmetStyle: 'aero_full',
     fabricStyle: 'fia_quilted',
     hasHelmet: true,
-    stats: { reflex: 97, control: 95, focus: 94 },
+    stats: { reflex: 94, control: 94, focus: 94 },
   },
   {
     id: 'street_driver',
     name: 'Maya Lin',
-    role: 'Street Drift Specialist',
-    tagline: 'Black leather racing jacket, tactical gloves & open-face carbon helmet with goggles',
+    role: 'Drift Specialist',
+    specialty: 'Cornering',
+    tagline: 'Matte carbon racing jacket, amber accents & open-face drift helmet',
     modelUrl: 'https://threejs.org/examples/models/gltf/Michelle.glb',
     suitColor: '#18181b',
-    secondaryColor: '#27272a',
+    secondaryColor: '#f59e0b',
     accentColor: '#f59e0b',
     helmetColor: '#1f2937',
     visorColor: '#0284c7',
@@ -218,8 +227,9 @@ export const DRIVER_SPECS: DriverSpec[] = [
   {
     id: 'stunt_specialist',
     name: 'Marcus Cole',
-    role: 'GT Endurance Champion',
-    tagline: 'Navy/Gold endurance racing suit & metallic visor helmet',
+    role: 'Apex Veteran',
+    specialty: 'Top Speed',
+    tagline: 'Navy & gold endurance racing suit with metallic gold visor helmet',
     modelUrl: 'https://threejs.org/examples/models/gltf/Soldier.glb',
     suitColor: '#172554',
     secondaryColor: '#eab308',
@@ -233,7 +243,70 @@ export const DRIVER_SPECS: DriverSpec[] = [
     helmetStyle: 'endurance_gold',
     fabricStyle: 'gt_weave',
     hasHelmet: true,
-    stats: { reflex: 93, control: 94, focus: 98 },
+    stats: { reflex: 93, control: 93, focus: 98 },
+  },
+  {
+    id: 'street_phantom',
+    name: 'Kira Sato',
+    role: 'Street Phantom',
+    specialty: 'Nitro Boost',
+    tagline: 'Midnight cyan night-sprint suit with smoked iridium aero visor',
+    modelUrl: 'https://threejs.org/examples/models/gltf/Michelle.glb',
+    suitColor: '#0f172a',
+    secondaryColor: '#06b6d4',
+    accentColor: '#22d3ee',
+    helmetColor: '#0c192c',
+    visorColor: '#06b6d4',
+    skinTone: '#e9c7b1',
+    hairColor: '#0f172a',
+    gloveColor: '#083344',
+    bootColor: '#090d16',
+    helmetStyle: 'aero_full',
+    fabricStyle: 'leather',
+    hasHelmet: true,
+    stats: { reflex: 98, control: 92, focus: 93 },
+  },
+  {
+    id: 'turbo_ace',
+    name: 'Liam Brooks',
+    role: 'Turbo Ace',
+    specialty: 'Acceleration',
+    tagline: 'Emerald & graphite launch suit built for explosive corner exits',
+    modelUrl: 'https://threejs.org/examples/models/gltf/Soldier.glb',
+    suitColor: '#064e3b',
+    secondaryColor: '#10b981',
+    accentColor: '#34d399',
+    helmetColor: '#111827',
+    visorColor: '#10b981',
+    skinTone: '#d9a786',
+    hairColor: '#3b2618',
+    gloveColor: '#065f46',
+    bootColor: '#064e3b',
+    helmetStyle: 'aero_full',
+    fabricStyle: 'gt_weave',
+    hasHelmet: true,
+    stats: { reflex: 97, control: 91, focus: 95 },
+  },
+  {
+    id: 'track_champion',
+    name: 'Elena Rostova',
+    role: 'Track Champion',
+    specialty: 'Handling',
+    tagline: 'Silver & crimson championship suit with precision touring helmet',
+    modelUrl: 'https://threejs.org/examples/models/gltf/Michelle.glb',
+    suitColor: '#3f3f46',
+    secondaryColor: '#f43f5e',
+    accentColor: '#fb7185',
+    helmetColor: '#e4e4e7',
+    visorColor: '#be123c',
+    skinTone: '#eac4ab',
+    hairColor: '#271c19',
+    gloveColor: '#881337',
+    bootColor: '#18181b',
+    helmetStyle: 'endurance_gold',
+    fabricStyle: 'fia_quilted',
+    hasHelmet: true,
+    stats: { reflex: 95, control: 99, focus: 96 },
   },
 ];
 
@@ -254,7 +327,7 @@ export const CAR_SPECS: CarSpec[] = [
     id: 'veloce',
     name: 'Bugatti EB110 SS',
     classLabel: 'Quad-Turbo V12',
-    topSpeedKmh: 346,
+    topSpeedKmh: 148,
     acceleration: 1.12,
     handling: 1.08,
     nitroPower: 1.14,
@@ -269,7 +342,7 @@ export const CAR_SPECS: CarSpec[] = [
     id: 'stratos',
     name: 'Ferrari 458',
     classLabel: 'V8 GT',
-    topSpeedKmh: 340,
+    topSpeedKmh: 145,
     acceleration: 1.06,
     handling: 1.14,
     nitroPower: 1.06,
@@ -284,7 +357,7 @@ export const CAR_SPECS: CarSpec[] = [
     id: 'hyperion',
     name: 'Bugatti EB110 LM',
     classLabel: 'Track Edition',
-    topSpeedKmh: 350,
+    topSpeedKmh: 150,
     acceleration: 1.22,
     handling: 1.16,
     nitroPower: 1.24,
@@ -483,6 +556,10 @@ export interface SaveData {
   selectedMode: GameMode;
   muted: boolean;
   volume: number;
+  engineVolume: number;
+  engineMuted: boolean;
+  uiVoiceVolume: number;
+  uiVoiceMuted: boolean;
   bestTimesMs: Partial<Record<TrackId, number>>;
   bestHighwayScore: number;
   wins: number;

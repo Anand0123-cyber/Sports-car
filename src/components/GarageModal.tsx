@@ -447,7 +447,7 @@ export function GarageModal({
                   />
                 </div>
                 <div className="sm:col-span-7 flex flex-col justify-between gap-2">
-                  <div className="grid grid-cols-1 gap-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[210px] overflow-y-auto pr-0.5">
                     {DRIVER_SPECS.map((d) => {
                       const active = save.selectedDriver === d.id;
                       return (
@@ -455,31 +455,32 @@ export function GarageModal({
                           key={d.id}
                           type="button"
                           onClick={() => onSelectDriver(d.id)}
-                          className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors active:scale-95 cursor-pointer ${
                             active
                               ? 'border-sky-400 bg-sky-500/20 text-white'
                               : 'border-white/12 bg-white/5 text-zinc-300 hover:border-white/30'
                           }`}
                         >
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               <span
-                                className="h-3 w-3 rounded-full border border-white/40 shrink-0"
-                                style={{ backgroundColor: d.suitColor }}
+                                className="h-2.5 w-2.5 rounded-full border border-white/40 shrink-0"
+                                style={{ backgroundColor: d.accentColor }}
                               />
-                              <span className="text-xs font-bold text-white">{d.role}</span>
-                              <span className="text-[11px] text-zinc-400 truncate">· {d.name}</span>
+                              <span className="text-xs font-bold text-white truncate">
+                                {d.name.split(' ')[0]}
+                              </span>
                             </div>
                             <div className="mt-0.5 text-[10px] text-zinc-400 truncate">
-                              {d.tagline}
+                              {d.specialty}
                             </div>
                           </div>
                           <span
-                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                            className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold shrink-0 ${
                               active ? 'bg-sky-500 text-white' : 'bg-white/10 text-zinc-300'
                             }`}
                           >
-                            {active ? 'Active' : 'Select'}
+                            {active ? 'Active' : 'Pick'}
                           </span>
                         </button>
                       );
