@@ -24,8 +24,6 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
       - name: Build Web App
         run: |
           npm install --legacy-peer-deps
@@ -60,4 +58,5 @@ jobs:
             git push origin --delete "$tag" || true
           done
           gh release create latest-apk Sports-Car-Simulater.apk --title "Sports-Car-Simulater" --notes "Signed release APK"
+
 
