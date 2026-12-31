@@ -98,6 +98,20 @@ jobs:
                   flags=re.DOTALL,
               )
 
+              # Remove any leftover AdMob APPLICATION_ID meta-data
+              m_text = re.sub(
+                  r'\s*<meta-data\b[^>]*com\.google\.android\.gms\.ads\.APPLICATION_ID[^>]*/>\s*',
+                  "\n",
+                  m_text,
+                  flags=re.DOTALL,
+              )
+              m_text = re.sub(
+                  r'\s*<meta-data\b[^>]*com\.google\.android\.gms\.ads\.APPLICATION_ID[^>]*>.*?</meta-data>\s*',
+                  "\n",
+                  m_text,
+                  flags=re.DOTALL,
+              )
+
               # Ensure required permissions for networking & live multiplayer voice chat
               for perm in [
                   "android.permission.INTERNET",
@@ -113,54 +127,36 @@ jobs:
 
               manifest_path.write_text(m_text, encoding="utf-8")
 
-          # Enable Android immersive sticky fullscreen (hide status & nav bars) + WebView mic access
+          # Enable Android immersive sticky fullscreen (keeps Capacitor BridgeWebChromeClient
+          # intact so runtime RECORD_AUDIO mic prompts & file uploads both work cleanly)
           for main_java in Path("android/app/src/main/java").rglob("MainActivity.java"):
               j_text = main_java.read_text(encoding="utf-8")
-              if "hideSystemUI" not in j_text or "onPermissionRequest" not in j_text:
+              if "hideSystemUI" not in j_text:
                   imports = (
-                      "\nimport android.Manifest;\n"
-                      "import android.content.pm.PackageManager;\n"
-                      "import android.os.Bundle;\n"
+                      "\nimport android.os.Bundle;\n"
                       "import android.view.View;\n"
                       "import android.view.WindowManager;\n"
-                      "import android.webkit.PermissionRequest;\n"
-                      "import android.webkit.WebChromeClient;\n"
-                      "import androidx.core.app.ActivityCompat;\n"
-                      "import androidx.core.content.ContextCompat;\n"
                       "import androidx.core.view.WindowCompat;\n"
                       "import androidx.core.view.WindowInsetsCompat;\n"
                       "import androidx.core.view.WindowInsetsControllerCompat;\n"
                   )
+                  for imp_line in [
+                      "import android.os.Bundle;\n",
+                      "import android.view.View;\n",
+                      "import android.view.WindowManager;\n",
+                      "import androidx.core.view.WindowCompat;\n",
+                      "import androidx.core.view.WindowInsetsCompat;\n",
+                      "import androidx.core.view.WindowInsetsControllerCompat;\n",
+                  ]:
+                      if imp_line in j_text:
+                          imports = imports.replace(imp_line, "")
                   new_body = (
                       "public class MainActivity extends BridgeActivity {\n"
-                      "    private static final int REQ_RECORD_AUDIO = 1001;\n\n"
                       "    @Override\n"
                       "    protected void onCreate(Bundle savedInstanceState) {\n"
                       "        super.onCreate(savedInstanceState);\n"
                       "        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);\n"
                       "        hideSystemUI();\n"
-                      "        if (this.bridge != null && this.bridge.getWebView() != null) {\n"
-                      "            final WebChromeClient existingClient = this.bridge.getWebView().getWebChromeClient();\n"
-                      "            this.bridge.getWebView().setWebChromeClient(new WebChromeClient() {\n"
-                      "                @Override\n"
-                      "                public void onPermissionRequest(final PermissionRequest request) {\n"
-                      "                    runOnUiThread(() -> {\n"
-                      "                        if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {\n"
-                      "                            ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);\n"
-                      "                        }\n"
-                      "                        request.grant(request.getResources());\n"
-                      "                    });\n"
-                      "                }\n"
-                      "                @Override\n"
-                      "                public void onShowCustomView(View view, CustomViewCallback callback) {\n"
-                      "                    if (existingClient != null) existingClient.onShowCustomView(view, callback);\n"
-                      "                }\n"
-                      "                @Override\n"
-                      "                public void onHideCustomView() {\n"
-                      "                    if (existingClient != null) existingClient.onHideCustomView();\n"
-                      "                }\n"
-                      "            });\n"
-                      "        }\n"
                       "    }\n\n"
                       "    @Override\n"
                       "    public void onWindowFocusChanged(boolean hasFocus) {\n"
@@ -187,28 +183,6 @@ jobs:
                       "    }\n"
                       "}"
                   )
-                  for imp_line in [
-                      "android.Manifest",
-                      "android.content.pm.PackageManager",
-                      "android.webkit.PermissionRequest",
-                      "android.webkit.WebChromeClient",
-                      "androidx.core.app.ActivityCompat",
-                      "androidx.core.content.ContextCompat",
-                  ]:
-                      if imp_line in j_text:
-                          imports = imports.replace(f"import {imp_line};\n", "")
-                  if "import android.os.Bundle;" in j_text:
-                      imports = imports.replace("import android.os.Bundle;\n", "")
-                  if "import android.view.View;" in j_text:
-                      imports = imports.replace("import android.view.View;\n", "")
-                  if "import android.view.WindowManager;" in j_text:
-                      imports = imports.replace("import android.view.WindowManager;\n", "")
-                  if "import androidx.core.view.WindowCompat;" in j_text:
-                      imports = imports.replace("import androidx.core.view.WindowCompat;\n", "")
-                  if "import androidx.core.view.WindowInsetsCompat;" in j_text:
-                      imports = imports.replace("import androidx.core.view.WindowInsetsCompat;\n", "")
-                  if "import androidx.core.view.WindowInsetsControllerCompat;" in j_text:
-                      imports = imports.replace("import androidx.core.view.WindowInsetsControllerCompat;\n", "")
                   j_text = re.sub(
                       r'(package\s+[^;]+;)',
                       r'\1' + imports,
